@@ -42,7 +42,7 @@ func doltBackupInterval(config *DaemonPatrolConfig) time.Duration {
 // syncDoltBackups syncs each production database to its configured backup location.
 // Non-fatal: errors are logged but don't stop the daemon.
 func (d *Daemon) syncDoltBackups() {
-	// Dolt backup uses iCloud Drive for offsite sync — only available on macOS.
+	// Dolt backup only runs on macOS.
 	// On Linux this generates HIGH priority escalation spam every ~15 minutes.
 	if runtime.GOOS != "darwin" {
 		return
@@ -102,7 +102,7 @@ func (d *Daemon) syncDoltBackups() {
 		mol.closeStep("sync")
 	}
 
-	// Offsite sync: rsync local backups to iCloud Drive for cloud replication.
+	// Offsite sync: rsync local backups into the Syncthing-shared folder.
 	// This is a stopgap until proper dolt remote push is configured.
 	if synced > 0 {
 		d.syncOffsiteBackup()
@@ -153,35 +153,59 @@ func (d *Daemon) syncBackup(dataDir, db, backupName string) error {
 	return lastErr
 }
 
-// syncOffsiteBackup rsyncs the local backup directory to iCloud Drive.
-// iCloud automatically syncs to Apple's cloud, providing offsite replication.
-// Non-fatal: if iCloud is unavailable or rsync fails, we just log and continue.
+// defaultOffsiteBackupDir is the offsite mirror location, relative to $HOME.
+// ~/Sync is a Syncthing-shared folder, so anything written there is
+// replicated to the other Syncthing peers.
+var defaultOffsiteBackupDir = filepath.Join("Sync", "gt-dolt-backup")
+
+// offsiteBackupDir returns the configured offsite mirror directory, or the
+// default (~/Sync/gt-dolt-backup). A leading "~/" expands to homeDir.
+func offsiteBackupDir(config *DaemonPatrolConfig, homeDir string) string {
+	if config != nil && config.Patrols != nil && config.Patrols.DoltBackup != nil {
+		if dir := config.Patrols.DoltBackup.OffsiteDir; dir != "" {
+			if rest, ok := strings.CutPrefix(dir, "~/"); ok {
+				return filepath.Join(homeDir, rest)
+			}
+			return dir
+		}
+	}
+	return filepath.Join(homeDir, defaultOffsiteBackupDir)
+}
+
+// syncOffsiteBackup rsyncs the local backup directory into the offsite
+// mirror (by default ~/Sync/gt-dolt-backup, which Syncthing replicates).
+// The mirror's parent must already exist: if the Sync folder is missing,
+// Syncthing isn't set up here, and a fresh directory would replicate nowhere.
+// Non-fatal: if the mirror is unavailable or rsync fails, we just log and continue.
 func (d *Daemon) syncOffsiteBackup() {
 	backupDir := filepath.Join(d.config.TownRoot, ".dolt-backup")
 	if _, err := os.Stat(backupDir); os.IsNotExist(err) {
 		return
 	}
 
-	// iCloud Drive path (macOS)
 	homeDir, err := os.UserHomeDir()
 	if err != nil {
 		return
 	}
-	icloudDir := filepath.Join(homeDir, "Library", "Mobile Documents", "com~apple~CloudDocs", "gt-dolt-backup")
-	if err := os.MkdirAll(icloudDir, 0755); err != nil {
-		d.logger.Printf("dolt_backup: offsite: cannot create iCloud dir: %v", err)
+	offsiteDir := offsiteBackupDir(d.patrolConfig, homeDir)
+	if _, err := os.Stat(filepath.Dir(offsiteDir)); err != nil {
+		d.logger.Printf("dolt_backup: offsite: %s unavailable, skipping: %v", filepath.Dir(offsiteDir), err)
+		return
+	}
+	if err := os.MkdirAll(offsiteDir, 0755); err != nil {
+		d.logger.Printf("dolt_backup: offsite: cannot create %s: %v", offsiteDir, err)
 		return
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, "rsync", "-a", "--delete", backupDir+"/", icloudDir+"/")
+	cmd := exec.CommandContext(ctx, "rsync", "-a", "--delete", backupDir+"/", offsiteDir+"/")
 	util.SetDetachedProcessGroup(cmd)
 	if output, err := cmd.CombinedOutput(); err != nil {
 		d.logger.Printf("dolt_backup: offsite sync failed: %v (%s)", err, strings.TrimSpace(string(output)))
 	} else {
-		d.logger.Printf("dolt_backup: offsite synced to iCloud")
+		d.logger.Printf("dolt_backup: offsite synced to %s", offsiteDir)
 	}
 }
 

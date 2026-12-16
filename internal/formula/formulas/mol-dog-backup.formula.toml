@@ -2,18 +2,19 @@ description = """
 Sync Dolt database backups to local and offsite storage.
 
 The Backup Dog runs `dolt backup sync` for each production database, then
-rsyncs the local backup directory to iCloud Drive for offsite replication.
+rsyncs the local backup directory into ~/Sync (a Syncthing-shared folder) for
+offsite replication.
 
 Current behavior (from dolt_backup.go):
 - Discovers databases with backup remotes configured
 - Runs `dolt backup sync <name>-backup` per database
-- Rsyncs .dolt-backup/ to iCloud Drive
+- Rsyncs .dolt-backup/ to ~/Sync/gt-dolt-backup (override: patrols.dolt_backup.offsite_dir)
 
 ## Dog Contract
 
 This is infrastructure work. You:
 1. Sync each production database to its backup remote
-2. Rsync local backups to offsite (iCloud Drive)
+2. Rsync local backups to offsite (~/Sync, replicated by Syncthing)
 3. Report results to Deacon
 4. Return to kennel
 
@@ -63,15 +64,15 @@ id = "offsite"
 title = "Sync backups to offsite storage"
 needs = ["sync"]
 description = """
-Rsync local backups to iCloud Drive for offsite replication.
+Rsync local backups into the Syncthing-shared ~/Sync folder for offsite replication.
 
 **1. Check prerequisites:**
 - .dolt-backup/ directory exists
-- iCloud Drive path is accessible
+- ~/Sync exists (if it doesn't, Syncthing isn't set up here; skip)
 
 **2. Run offsite sync:**
 ```bash
-rsync -a --delete .dolt-backup/ ~/Library/Mobile\\ Documents/com~apple~CloudDocs/gt-dolt-backup/
+rsync -a --delete .dolt-backup/ ~/Sync/gt-dolt-backup/
 ```
 
 **3. Record results:**
@@ -79,7 +80,7 @@ rsync -a --delete .dolt-backup/ ~/Library/Mobile\\ Documents/com~apple~CloudDocs
 - Duration
 
 **Note:** This is a stopgap until proper dolt remote push is configured.
-If iCloud is unavailable, log and continue — not a fatal error.
+If ~/Sync is unavailable, log and continue — not a fatal error.
 
 **Exit criteria:** Offsite sync attempted."""
 

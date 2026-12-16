@@ -165,6 +165,11 @@ type DoltBackupConfig struct {
 	// Databases lists specific database names to back up.
 	// If empty, auto-discovers databases with configured backup remotes.
 	Databases []string `json:"databases,omitempty"`
+
+	// OffsiteDir is where the local .dolt-backup/ is mirrored for offsite
+	// replication. A leading "~/" expands to the home directory.
+	// Default: ~/Sync/gt-dolt-backup (a Syncthing-shared folder).
+	OffsiteDir string `json:"offsite_dir,omitempty"`
 }
 
 // JsonlGitBackupConfig holds configuration for the jsonl_git_backup patrol.
