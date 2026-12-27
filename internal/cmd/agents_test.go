@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"os/exec"
@@ -11,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/spf13/cobra"
+	"github.com/steveyegge/gastown/internal/lock"
 	"github.com/steveyegge/gastown/internal/tmux"
 )
 
@@ -625,6 +627,75 @@ func TestGuessSessionFromWorkerDir(t *testing.T) {
 			if got != tt.want {
 				t.Errorf("guessSessionFromWorkerDir(%q, %q) = %q, want %q",
 					tt.workerDir, townRoot, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestCollectLockIssues(t *testing.T) {
+	setupCmdTestRegistry(t)
+	const (
+		townRoot  = "/town"
+		workerDir = "/town/gastown/polecats/furiosa/gastown"
+		deadPID   = 999999999
+	)
+	active := map[string]bool{"%8": true, "$3": true, "gt-furiosa": true}
+
+	tests := []struct {
+		name       string
+		info       *lock.LockInfo
+		gtSessions []string
+		wantType   string // "" means no issue
+	}{
+		{"dead pid, live pane", &lock.LockInfo{PID: deadPID, SessionID: "%8"}, []string{"gt-furiosa"}, ""},
+		{"dead pid, live pane, other session name", &lock.LockInfo{PID: deadPID, SessionID: "%8"}, nil, ""},
+		{"dead pid, dead pane", &lock.LockInfo{PID: deadPID, SessionID: "%99"}, []string{"gt-furiosa"}, "stale"},
+		{"dead pid, no session recorded", &lock.LockInfo{PID: deadPID}, []string{"gt-furiosa"}, "stale"},
+		{"live pid, expected session", &lock.LockInfo{PID: os.Getpid(), SessionID: "%8"}, []string{"gt-furiosa"}, ""},
+		{"live pid, session missing", &lock.LockInfo{PID: os.Getpid(), SessionID: "%99"}, nil, "orphaned"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			locks := map[string]*lock.LockInfo{workerDir: tt.info}
+			issues := collectLockIssues(townRoot, locks, tt.gtSessions, active)
+			if tt.wantType == "" {
+				if len(issues) != 0 {
+					t.Fatalf("collectLockIssues() = %+v, want no issues", issues)
+				}
+				return
+			}
+			if len(issues) != 1 {
+				t.Fatalf("collectLockIssues() = %+v, want 1 issue", issues)
+			}
+			if issues[0].Type != tt.wantType {
+				t.Errorf("issue type = %q, want %q", issues[0].Type, tt.wantType)
+			}
+			if issues[0].WorkerDir != workerDir {
+				t.Errorf("issue dir = %q, want %q", issues[0].WorkerDir, workerDir)
+			}
+		})
+	}
+}
+
+func TestPrintCollisionReport_FixHintOnlyForStaleLocks(t *testing.T) {
+	const hint = "to fix stale locks"
+	tests := []struct {
+		name     string
+		report   *CollisionReport
+		wantHint bool
+	}{
+		{"healthy", &CollisionReport{TotalSessions: 1, TotalLocks: 1}, false},
+		{"stale", &CollisionReport{StaleLocks: 1, Issues: []CollisionIssue{{Type: "stale", Message: "Stale lock (dead PID 1)"}}}, true},
+		{"orphaned only", &CollisionReport{Collisions: 1, Issues: []CollisionIssue{{Type: "orphaned", Message: "Lock exists"}}}, false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			printCollisionReport(&buf, tt.report)
+			if got := strings.Contains(buf.String(), hint); got != tt.wantHint {
+				t.Errorf("fix hint shown = %v, want %v; output:\n%s", got, tt.wantHint, buf.String())
 			}
 		})
 	}
