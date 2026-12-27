@@ -3,6 +3,7 @@ package cmd
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -112,7 +113,7 @@ Output shows:
   - Active tmux sessions with gt- prefix
   - Identity locks in worker directories
   - Collisions (multiple agents claiming same identity)
-  - Stale locks (dead PIDs)`,
+  - Stale locks (dead PID and no live tmux session)`,
 	RunE: runAgentsCheck,
 }
 
@@ -122,7 +123,7 @@ var agentsFixCmd = &cobra.Command{
 	Long: `Clean up identity collisions and stale locks.
 
 This command:
-  1. Removes stale locks (where the PID is dead)
+  1. Removes stale locks (dead PID and no live tmux session)
   2. Reports collisions that need manual intervention
 
 For collisions with live processes, you must manually:
@@ -615,28 +616,34 @@ func runAgentsCheck(cmd *cobra.Command, args []string) error {
 		return enc.Encode(report)
 	}
 
-	// Text output
+	printCollisionReport(os.Stdout, report)
+	return nil
+}
+
+// printCollisionReport writes the text form of a collision report. It suggests
+// 'gt agents fix' only when there are stale locks, the one issue fix can clean.
+func printCollisionReport(w io.Writer, report *CollisionReport) {
 	if len(report.Issues) == 0 {
-		fmt.Printf("%s All agents healthy\n", style.Bold.Render("✓"))
-		fmt.Printf("  Sessions: %d, Locks: %d\n", report.TotalSessions, report.TotalLocks)
-		return nil
+		fmt.Fprintf(w, "%s All agents healthy\n", style.Bold.Render("✓"))
+		fmt.Fprintf(w, "  Sessions: %d, Locks: %d\n", report.TotalSessions, report.TotalLocks)
+		return
 	}
 
-	fmt.Printf("%s\n\n", style.Bold.Render("⚠️  Issues Detected"))
-	fmt.Printf("Collisions: %d, Stale locks: %d\n\n", report.Collisions, report.StaleLocks)
+	fmt.Fprintf(w, "%s\n\n", style.Bold.Render("⚠️  Issues Detected"))
+	fmt.Fprintf(w, "Collisions: %d, Stale locks: %d\n\n", report.Collisions, report.StaleLocks)
 
 	for _, issue := range report.Issues {
-		fmt.Printf("%s %s\n", style.Bold.Render("!"), issue.Message)
-		fmt.Printf("  Dir: %s\n", issue.WorkerDir)
+		fmt.Fprintf(w, "%s %s\n", style.Bold.Render("!"), issue.Message)
+		fmt.Fprintf(w, "  Dir: %s\n", issue.WorkerDir)
 		if issue.PID > 0 {
-			fmt.Printf("  PID: %d\n", issue.PID)
+			fmt.Fprintf(w, "  PID: %d\n", issue.PID)
 		}
-		fmt.Println()
+		fmt.Fprintln(w)
 	}
 
-	fmt.Printf("Run %s to fix stale locks\n", style.Dim.Render("gt agents fix"))
-
-	return nil
+	if report.StaleLocks > 0 {
+		fmt.Fprintf(w, "Run %s to fix stale locks\n", style.Dim.Render("gt agents fix"))
+	}
 }
 
 func runAgentsFix(cmd *cobra.Command, args []string) error {
@@ -710,11 +717,31 @@ func buildCollisionReport(townRoot string) (*CollisionReport, error) {
 	report.TotalLocks = len(locks)
 	report.Locks = locks
 
-	// Check each lock for issues
-	for workerDir, lockInfo := range locks {
-		if lockInfo.IsStale() {
+	report.Issues = collectLockIssues(townRoot, locks, gtSessions, lock.ActiveSessions())
+	for _, issue := range report.Issues {
+		if issue.Type == "stale" {
 			report.StaleLocks++
-			report.Issues = append(report.Issues, CollisionIssue{
+		} else {
+			report.Collisions++
+		}
+	}
+
+	return report, nil
+}
+
+// collectLockIssues returns the stale and orphaned locks among locks. gtSessions
+// holds Gas Town session names; active comes from lock.ActiveSessions, so the
+// stale verdict matches 'gt agents fix' and 'gt doctor'.
+func collectLockIssues(townRoot string, locks map[string]*lock.LockInfo, gtSessions []string, active map[string]bool) []CollisionIssue {
+	known := make(map[string]bool)
+	for _, s := range gtSessions {
+		known[s] = true
+	}
+
+	var issues []CollisionIssue
+	for workerDir, lockInfo := range locks {
+		if lockInfo.IsStaleIn(active) {
+			issues = append(issues, CollisionIssue{
 				Type:      "stale",
 				WorkerDir: workerDir,
 				Message:   fmt.Sprintf("Stale lock (dead PID %d)", lockInfo.PID),
@@ -723,32 +750,25 @@ func buildCollisionReport(townRoot string) (*CollisionReport, error) {
 			})
 			continue
 		}
+		if lockInfo.IsStale() {
+			// The PID is dead but the session is active: the agent is alive.
+			continue
+		}
 
-		// Check if the locked session exists in tmux
+		// The PID is alive, so its expected tmux session should exist too.
 		expectedSession := guessSessionFromWorkerDir(workerDir, townRoot)
-		if expectedSession != "" {
-			found := false
-			for _, s := range gtSessions {
-				if s == expectedSession {
-					found = true
-					break
-				}
-			}
-			if !found {
-				// Lock exists but session doesn't - potential orphan or collision
-				report.Collisions++
-				report.Issues = append(report.Issues, CollisionIssue{
-					Type:      "orphaned",
-					WorkerDir: workerDir,
-					Message:   fmt.Sprintf("Lock exists (PID %d) but no tmux session '%s'", lockInfo.PID, expectedSession),
-					PID:       lockInfo.PID,
-					SessionID: lockInfo.SessionID,
-				})
-			}
+		if expectedSession != "" && !known[expectedSession] {
+			issues = append(issues, CollisionIssue{
+				Type:      "orphaned",
+				WorkerDir: workerDir,
+				Message:   fmt.Sprintf("Lock exists (PID %d) but no tmux session '%s'", lockInfo.PID, expectedSession),
+				PID:       lockInfo.PID,
+				SessionID: lockInfo.SessionID,
+			})
 		}
 	}
 
-	return report, nil
+	return issues
 }
 
 func guessSessionFromWorkerDir(workerDir, townRoot string) string {
