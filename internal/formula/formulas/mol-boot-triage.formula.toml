@@ -47,6 +47,8 @@ Canonical watchdog phases:
 - `recovered-by-claude`: the watchdog mechanically verified recovery after that attempt.
 - `codex-last-ditch`: explicit state authorization for one final Codex attempt.
 - `recovered-by-codex`: the watchdog mechanically verified recovery after that attempt.
+- `recovered-externally`: read-only probes verified an external repair before the
+  watchdog reset live state to `healthy`.
 - `report-pending`: a mechanically verified incident needs an overseer report from an
   `opencode-local` Boot.
 - `awaiting-human`: automated recovery is exhausted and human action is required.
@@ -99,7 +101,7 @@ Record observations for the decide step:
 - pending_mail: count of unread messages
 - error_signals: any errors observed
 - lmstudio_status: healthy/suspect/recovering-local/escalated-go/go-exhausted/
-  claude-last-ditch/recovered-by-claude/codex-last-ditch/recovered-by-codex/
+  claude-last-ditch/recovered-by-claude/codex-last-ditch/recovered-by-codex/recovered-externally/
   report-pending/awaiting-human/unknown
 - incident_id: identifier from the watchdog, if any
 - boot_agent: `$GT_AGENT`
@@ -122,9 +124,10 @@ Dispatch primarily on the exact pair `status + $GT_AGENT`:
 | `escalated-go` | `opencode-go` | Diagnose/repair only this incident |
 | `go-exhausted` | Any | NOTHING; wait for an explicit watchdog transition |
 | `claude-last-ditch` | `claude` | Exactly one bounded last-ditch attempt |
-| `codex-last-ditch` | `codex` | Exactly one bounded final recovery attempt |
+| `codex-last-ditch` | `codex-recovery` | Exactly one bounded final recovery attempt |
 | `recovered-by-claude` | Any | NOTHING; wait for the watchdog's report transition |
 | `recovered-by-codex` | Any | NOTHING; wait for the watchdog's report transition |
+| `recovered-externally` | Any | NOTHING; the watchdog owns the immediate healthy reset |
 | `report-pending` | `opencode-local` | Validate watchdog proof and report |
 | `awaiting-human` | Any | NOTHING; preserve evidence for the human |
 | Any incident/agent mismatch | Any | NOTHING and exit |
@@ -205,7 +208,7 @@ For `claude-last-ditch` + `claude` only:
 2. Make exactly one invocation's bounded repair attempt within the recorded incident
    scope. Do not spawn or reinvoke Claude.
 3. Preserve LM Studio's required Qwen service contract:
-   `qwen/qwen3.6-35b-a3b`, `parallel=2`, and `TTL=14400`.
+   `qwen/qwen3.6-27b@8bit`, `parallel=2`, and `TTL=14400`.
 4. Do not change gateways. Do not change the model hierarchy. Never invoke Codex yourself.
 5. Do not claim or record recovery. Only the watchdog may declare recovery after its
    independent canary. Exit immediately after the one attempt, whether it appears to
@@ -215,7 +218,7 @@ Claude must not act in `go-exhausted`, `awaiting-human`, or any other state. A h
 the watchdog must explicitly authorize `claude-last-ditch`; Boot never creates that
 authorization and never spawns a cloud tier itself.
 
-For `codex-last-ditch` + `codex` only, follow the same infrastructure-only constraints
+For `codex-last-ditch` + `codex-recovery` only, follow the same infrastructure-only constraints
 as Claude. Make one bounded attempt, preserve the Qwen service contract, and exit.
 Codex must never spawn another agent or write watchdog state. Failure freezes the
 incident in `awaiting-human`; only the watchdog may verify success.

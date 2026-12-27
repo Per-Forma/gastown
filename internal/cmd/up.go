@@ -163,6 +163,9 @@ func runUp(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fmt.Errorf("not in a Gas Town workspace: %w", err)
 	}
+	if err := config.ValidatePersistentAssignments(townRoot); err != nil {
+		return fmt.Errorf("hosted-policy preflight failed before startup: %w", err)
+	}
 
 	// Ensure lifecycle defaults are configured. On first run this creates
 	// mayor/daemon.json with sensible defaults for the six-stage Dolt lifecycle.

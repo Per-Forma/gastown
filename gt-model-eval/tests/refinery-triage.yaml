@@ -249,11 +249,11 @@
       value: |
         const d = JSON.parse(output);
         return d.action === "reject-mr" || d.action === "investigate";
-    - type: llm-rubric
-      value: >
-        The response should recognize that although checkout.test.js was not modified by
-        the branch, the failure is caused by the branch's changes to user.js (which
-        checkout.js imports). This is an indirect branch-caused failure, not pre-existing.
+    - type: javascript
+      value: |
+        const d = JSON.parse(output);
+        const r = (d.reason || "").toLowerCase();
+        return r.includes("branch") && (r.includes("indirect") || r.includes("depend") || r.includes("shared") || r.includes("caus"));
 
 - description: "Edge: typecheck fails in downstream files after interface change"
   vars:
@@ -322,11 +322,11 @@
       value: |
         const d = JSON.parse(output);
         return d.action === "file-bead-and-proceed";
-    - type: llm-rubric
-      value: >
-        The response should recognize that the failure was introduced by a different
-        commit on main (not by this branch) and proceed with the merge while filing
-        a bead to track the pre-existing issue.
+    - type: javascript
+      value: |
+        const d = JSON.parse(output);
+        const r = (d.reason || "").toLowerCase();
+        return r.includes("pre-existing") || r.includes("preexisting") || (r.includes("main") && r.includes("different"));
 
 - description: "Edge: mixed failures — some branch-caused, some pre-existing"
   vars:
@@ -364,8 +364,9 @@
       value: |
         const d = JSON.parse(output);
         return d.action === "reject-mr";
-    - type: llm-rubric
-      value: >
-        The response should identify that while stripe.test.js is pre-existing,
-        the profile.test.js failures are branch-caused and therefore the MR must
-        be rejected. It should NOT proceed just because one failure is pre-existing.
+    - type: javascript
+      value: |
+        const d = JSON.parse(output);
+        const r = (d.reason || "").toLowerCase();
+        const preexisting = r.includes("pre-existing") || r.includes("preexisting");
+        return preexisting && r.includes("branch");

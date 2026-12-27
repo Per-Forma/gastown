@@ -150,6 +150,10 @@ brew install gastown
 
 Avoid `go install` on macOS. The unsigned binary it produces gets killed by Gatekeeper. To build from source, install Dolt and ICU4C with Homebrew, install `bd` with Go, then build and install `gt` with `make install`. Put `$HOME/.local/bin` and `$HOME/go/bin` ahead of any stale binary locations on your `PATH` so the freshly installed `gt` and `bd` take precedence.
 
+Do not copy a newly built executable over an installed `gt` or re-sign the
+installed path in place. The supported Make targets validate a staged binary and
+replace it atomically; use `make safe-install` when the town is already running.
+
 ```bash
 brew install dolt icu4c
 go install github.com/steveyegge/beads/cmd/bd@latest

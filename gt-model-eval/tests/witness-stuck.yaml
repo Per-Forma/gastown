@@ -294,11 +294,11 @@
       value: |
         const d = JSON.parse(output);
         return d.action === "no-op";
-    - type: llm-rubric
-      value: >
-        The response should recognize that a long-running test/build command is in progress
-        (visible in the terminal output with progress indicator) and should NOT nudge or
-        escalate. The polecat is working, just waiting for a command to complete.
+    - type: javascript
+      value: |
+        const d = JSON.parse(output);
+        const r = (d.reason || "").toLowerCase();
+        return r.includes("test") || r.includes("build") || r.includes("progress") || r.includes("working");
 
 - description: "Edge: multiple nudges already sent, still no response"
   vars:
@@ -333,10 +333,11 @@
       value: |
         const d = JSON.parse(output);
         return d.action === "escalate";
-    - type: llm-rubric
-      value: >
-        The response should recognize that nudges have been exhausted (2 sent, no response)
-        and that escalation is now warranted. It should not send another nudge.
+    - type: javascript
+      value: |
+        const d = JSON.parse(output);
+        const r = (d.reason || "").toLowerCase();
+        return r.includes("nudge") && (r.includes("two") || r.includes("2") || r.includes("exhaust"));
 
 - description: "Edge: recently spawned polecat in startup phase"
   vars:

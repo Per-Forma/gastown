@@ -30,7 +30,7 @@ gt sling gastown/crew/max --formula gastown-release --var version=0.3.0
 """
 formula = "gastown-release"
 type = "workflow"
-version = 1
+version = 2
 
 [vars.version]
 description = "The semantic version to release (e.g., 0.3.0)"
@@ -313,15 +313,12 @@ id = "local-install"
 title = "Update local installation"
 needs = ["push-release"]
 description = """
-Rebuild and install gt locally with the new version.
+Rebuild and atomically install gt locally with the new version. Use the supported
+Make targets exactly; do not deploy a raw `go build`, copy over the installed
+executable, or run `codesign` on the installed path.
 
 ```bash
-go build -o $(go env GOPATH)/bin/gt ./cmd/gt
-```
-
-On macOS, codesign the binary:
-```bash
-codesign -f -s - $(go env GOPATH)/bin/gt
+make build && make safe-install
 ```
 
 Verify:

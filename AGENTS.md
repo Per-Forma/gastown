@@ -8,6 +8,14 @@ This file exists for compatibility with tools that look for AGENTS.md.
 
 Full context is injected by `gt prime` at session start.
 
+## GT Binary Installation Safety
+
+Never overwrite an installed GT executable in place. Build with `make build`
+and install with `make safe-install` while a town is running, or `make install`
+when a daemon restart is intended. Do not deploy GT with raw `go build`, direct
+`cp` to an installed path, or in-place `codesign`; macOS caches code-signing
+state by executable inode.
+
 <!-- beads-agent-instructions-v2 -->
 
 ---

@@ -7,9 +7,18 @@
     "eval": "promptfoo eval",
     "eval:repeat": "promptfoo eval --repeat 3",
     "view": "promptfoo view",
-    "export": "promptfoo eval --output results.json --output results.html"
+    "export": "promptfoo eval --output results.json --output results.html",
+    "test:harness": "python3 -m unittest discover -s tests_harness -v",
+    "local:preflight": "python3 scripts/local-eval.py preflight",
+    "local:run": "python3 scripts/local-eval.py run-model",
+    "local:rescore": "python3 scripts/local-eval.py rescore",
+    "local:blind-pack": "python3 scripts/local-eval.py blind-pack",
+    "local:report": "python3 scripts/local-eval.py report"
   },
   "devDependencies": {
     "promptfoo": "0.121.2"
+  },
+  "allowScripts": {
+    "better-sqlite3@12.6.2": true
   }
 }

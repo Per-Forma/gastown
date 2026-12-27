@@ -62,6 +62,14 @@ type AgentPresetInfo struct {
 	// Name is the preset identifier (e.g., "claude", "gemini", "codex", "cursor", "auggie", "amp", "copilot").
 	Name AgentPreset `json:"name"`
 
+	// Provider is the metering/model provider. It may differ from Name for a
+	// trusted alias such as codex-recovery. Empty defaults to Name.
+	Provider string `json:"provider,omitempty"`
+
+	// Hosted classifies the runtime as externally metered. Enforcement is only
+	// activated by the town's opt-in hosted_policy.
+	Hosted bool `json:"hosted,omitempty"`
+
 	// Command is the CLI binary to invoke.
 	Command string `json:"command"`
 
@@ -230,6 +238,8 @@ const CurrentAgentRegistryVersion = 1
 var builtinPresets = map[AgentPreset]*AgentPresetInfo{
 	AgentClaude: {
 		Name:                AgentClaude,
+		Provider:            "claude",
+		Hosted:              true,
 		Command:             "claude",
 		Args:                []string{"--dangerously-skip-permissions"},
 		ProcessNames:        []string{"node", "claude"}, // Claude runs as Node.js
@@ -280,6 +290,8 @@ var builtinPresets = map[AgentPreset]*AgentPresetInfo{
 	},
 	AgentCodex: {
 		Name:                AgentCodex,
+		Provider:            "codex",
+		Hosted:              true,
 		Command:             "codex",
 		Args:                []string{"-c", codexUpdateCheckConfig, "--dangerously-bypass-approvals-and-sandbox"},
 		ProcessNames:        []string{"codex"}, // Codex CLI binary
@@ -740,10 +752,14 @@ func runtimeConfigFromAgentInfo(preset AgentPreset, info *AgentPresetInfo) *Runt
 	}
 
 	rc := &RuntimeConfig{
-		Provider: string(info.Name),
+		Provider: info.Provider,
+		Hosted:   info.Hosted,
 		Command:  info.Command,
 		Args:     append([]string(nil), info.Args...),
 		Env:      envCopy,
+	}
+	if rc.Provider == "" {
+		rc.Provider = string(info.Name)
 	}
 
 	if preset == AgentClaude && rc.Command == "claude" {

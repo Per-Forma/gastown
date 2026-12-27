@@ -1,6 +1,7 @@
 package doctor
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -63,6 +64,40 @@ func TestModelCrashRecoveryCheckSurfacesUnavailableWatchdog(t *testing.T) {
 			result := NewModelCrashRecoveryCheck().Run(&CheckContext{TownRoot: townRoot})
 			if result.Status != StatusError || len(result.Details) == 0 {
 				t.Fatalf("unavailable watchdog was not visible: %#v", result)
+			}
+		})
+	}
+}
+
+func TestModelCrashRecoveryCheckDistinguishesCapabilityStale(t *testing.T) {
+	checkedAt := time.Now().UTC().Format(time.RFC3339Nano)
+	staleCapabilityEpoch := time.Now().Add(-61 * time.Minute).Unix()
+	tests := []struct {
+		name     string
+		watchdog string
+	}{
+		{
+			name:     "explicit stale state",
+			watchdog: `{"status":"capability-stale","checked_at":"` + checkedAt + `"}`,
+		},
+		{
+			name: "stale capability under incident latch",
+			watchdog: fmt.Sprintf(
+				`{"status":"awaiting-human","checked_at":%q,"last_capability_canary_epoch":%d}`,
+				checkedAt, staleCapabilityEpoch),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			townRoot := t.TempDir()
+			writeModelCrashWatchdogFile(t, townRoot, []byte(tt.watchdog))
+
+			result := NewModelCrashRecoveryCheck().Run(&CheckContext{TownRoot: townRoot})
+			if result.Status != StatusWarning {
+				t.Fatalf("capability-stale status = %s, want warning: %#v", result.Status, result)
+			}
+			if result.Message == "" || len(result.Details) < 2 || result.Details[0] != "watchdog status: capability-stale" {
+				t.Fatalf("capability-stale detail was not preserved: %#v", result)
 			}
 		})
 	}

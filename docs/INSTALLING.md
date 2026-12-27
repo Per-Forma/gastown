@@ -146,6 +146,11 @@ cd gastown
 make install
 ```
 
+The Make targets validate a staged executable and replace the installed binary
+with an atomic rename. Never copy a new binary over an existing executable or
+re-sign the installed path in place. For a running town, use `make safe-install`
+so the daemon is not restarted during installation.
+
 ### Step 2: Create Your Workspace
 
 Run these workspace steps on macOS, Linux, or WSL. Native Windows shells are minimal CLI-only environments; use WSL for `--shell`, `gt up`, tmux-backed roles, and Mayor sessions.

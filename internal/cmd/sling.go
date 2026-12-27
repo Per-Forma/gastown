@@ -12,7 +12,9 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/steveyegge/gastown/internal/beads"
+	"github.com/steveyegge/gastown/internal/config"
 	"github.com/steveyegge/gastown/internal/events"
+	"github.com/steveyegge/gastown/internal/hosted"
 	"github.com/steveyegge/gastown/internal/lock"
 	"github.com/steveyegge/gastown/internal/mail"
 	"github.com/steveyegge/gastown/internal/nudge"
@@ -137,6 +139,8 @@ var (
 	slingFormula       string // --formula: override formula for dispatch (default: mol-polecat-work)
 	slingCrew          string // --crew: target a crew member in the specified rig
 	slingReviewOnly    bool   // --review-only: mark work as review-only (no merge/commit/push)
+	slingHostedLease   string // --hosted-lease: one-use broker lease
+	slingHostedOwner   string // --hosted-owner: lease owner identity
 )
 
 func init() {
@@ -167,6 +171,8 @@ func init() {
 	slingCmd.Flags().StringVar(&slingFormula, "formula", "", "Formula to apply (default: mol-polecat-work for polecat targets)")
 	slingCmd.Flags().StringVar(&slingCrew, "crew", "", "Target a crew member in the specified rig (e.g., --crew mel with target gastown → gastown/crew/mel)")
 	slingCmd.Flags().BoolVar(&slingReviewOnly, "review-only", false, "Mark work as review-only: assignee evaluates and reports back, must NOT merge/commit/push")
+	slingCmd.Flags().StringVar(&slingHostedLease, "hosted-lease", "", "Broker lease ID (required for hosted dispatch)")
+	slingCmd.Flags().StringVar(&slingHostedOwner, "hosted-owner", "deacon/validation-recovery", "Lease owner identity")
 
 	slingCmd.AddCommand(slingRespawnResetCmd)
 	rootCmd.AddCommand(slingCmd)
@@ -198,11 +204,42 @@ func runSlingRespawnReset(_ *cobra.Command, args []string) error {
 }
 
 func runSling(cmd *cobra.Command, args []string) (retErr error) {
+	var consumedLease *hosted.Lease
+	var consumedBroker *hosted.Broker
+	if slingHostedLease == "" && slingAgent != "" {
+		root, rootErr := workspace.FindFromCwdOrError()
+		if rootErr != nil {
+			return rootErr
+		}
+		rc := config.ResolveAgentConfigByName(slingAgent, root, "")
+		if policy, _ := config.LoadHostedPolicy(root); policy != nil && config.RuntimeIsHosted(rc) {
+			return fmt.Errorf("hosted sling requires --hosted-lease")
+		}
+	}
+	if slingHostedLease != "" {
+		root, err := workspace.FindFromCwdOrError()
+		if err != nil {
+			return err
+		}
+		consumedBroker = hosted.New(root)
+		consumedLease, err = consumedBroker.Consume(slingHostedLease, slingHostedOwner)
+		if err != nil {
+			return fmt.Errorf("consuming hosted lease: %w", err)
+		}
+		slingAgent = consumedLease.Agent
+		_ = os.Setenv("GT_HOSTED_LEASE_ID", consumedLease.ID)
+		_ = os.Setenv("GT_HOSTED_OWNER", slingHostedOwner)
+		_ = os.Setenv("GT_HOSTED_MODEL", consumedLease.Provider+"/"+consumedLease.Model)
+		_ = os.Setenv("GT_HOSTED_AGENT", consumedLease.Agent)
+	}
 	ctx := context.Background()
 	if cmd != nil {
 		ctx = cmd.Context()
 	}
 	defer func() {
+		if retErr != nil && consumedLease != nil {
+			_ = consumedBroker.Release(consumedLease.ID, slingHostedOwner, "sling failed: "+retErr.Error())
+		}
 		bead, target := "", ""
 		if len(args) > 0 {
 			bead = args[0]

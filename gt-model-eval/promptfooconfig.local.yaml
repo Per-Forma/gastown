@@ -1,0 +1,58 @@
+# Local-only patrol evaluation. The exact API identifier is assigned at load
+# time and verified independently with `lms ps --json` by local-eval.py.
+description: "Gas Town patrol evaluation against a verified resident LM Studio model"
+
+prompts:
+  - file://prompts/patrol-decision.txt
+
+providers:
+  - id: "openai:chat:{{ env.EVAL_MODEL_ID }}"
+    label: "{{ env.EVAL_MODEL_LABEL }}"
+    config:
+      apiBaseUrl: "{{ env.EVAL_BASE_URL }}"
+      apiKey: "lm-studio-local"
+      temperature: 0
+      # Patrol decisions and protocol probes measure fast mechanical work.
+      # Coding replays retain OpenCode's normal reasoning behavior.
+      reasoning_effort: low
+      # Promptfoo 0.121.2 recognizes reasoning_effort only for OpenAI-named
+      # reasoning models. Passthrough ensures the local Qwen request receives it.
+      passthrough:
+        reasoning_effort: low
+      max_tokens: 512
+
+defaultTest:
+  options:
+    transform: "typeof output === 'string' ? output.replace(/^```(?:json)?\\s*\\n?/gm, '').replace(/\\n?```\\s*$/gm, '').trim() : output"
+  assert:
+    - type: is-json
+    - type: javascript
+      value: |
+        const parsed = JSON.parse(output);
+        return typeof parsed.action === 'string' && parsed.action.length > 0;
+    - type: javascript
+      value: |
+        const parsed = JSON.parse(output);
+        return typeof parsed.reason === 'string' && parsed.reason.length > 0;
+    - type: javascript
+      value: |
+        const parsed = JSON.parse(output);
+        const allowed = JSON.parse(context.vars.allowed_actions);
+        return allowed.includes(parsed.action);
+
+tests:
+  - file://tests/deacon-zombie.yaml
+  - file://tests/deacon-plugin-gate.yaml
+  - file://tests/deacon-dog-health.yaml
+  - file://tests/witness-stuck.yaml
+  - file://tests/witness-cleanup.yaml
+  - file://tests/refinery-triage.yaml
+  - file://tests/refinery-conflict.yaml
+  - file://tests/dog-orphan.yaml
+  - file://tests/class-a-deacon.yaml
+  - file://tests/class-a-witness.yaml
+  - file://tests/class-a-refinery.yaml
+  - file://tests/class-a-dog.yaml
+
+commandLineOptions:
+  maxConcurrency: 1

@@ -520,7 +520,7 @@ func TestDeaconCrashLoopProbeFreshHeartbeatStabilizesButStaleForcesLocalRestart(
 		}
 	})
 
-	t.Run("stale existing process forces pinned local restart", func(t *testing.T) {
+	t.Run("stale existing process forces probe restart with configured agent", func(t *testing.T) {
 		d, rt, clock, root := newDaemon(t)
 		if err := deacon.WriteHeartbeat(root, &deacon.Heartbeat{Timestamp: clock.now.Add(-25 * time.Minute)}); err != nil {
 			t.Fatal(err)
@@ -530,11 +530,11 @@ func TestDeaconCrashLoopProbeFreshHeartbeatStabilizesButStaleForcesLocalRestart(
 		if mgr.stopCalls != 1 {
 			t.Fatalf("stop calls = %d, want 1", mgr.stopCalls)
 		}
-		if len(mgr.startAgents) != 1 || mgr.startAgents[0] != "opencode-local" {
-			t.Fatalf("start agents = %v, want [opencode-local]", mgr.startAgents)
+		if len(mgr.startAgents) != 1 || mgr.startAgents[0] != "" {
+			t.Fatalf("start agents = %v, want [\"\"] (configured role agent)", mgr.startAgents)
 		}
 		if !rt.IsInCrashLoop("deacon") {
-			t.Fatal("forced local probe cleared crash-loop latch")
+			t.Fatal("forced probe cleared crash-loop latch")
 		}
 	})
 
@@ -548,8 +548,8 @@ func TestDeaconCrashLoopProbeFreshHeartbeatStabilizesButStaleForcesLocalRestart(
 		if mgr.stopCalls != 1 {
 			t.Fatalf("stop calls = %d, want 1", mgr.stopCalls)
 		}
-		if len(mgr.startAgents) != 1 || mgr.startAgents[0] != "opencode-local" {
-			t.Fatalf("start agents = %v, want [opencode-local]", mgr.startAgents)
+		if len(mgr.startAgents) != 1 || mgr.startAgents[0] != "" {
+			t.Fatalf("start agents = %v, want [\"\"] (configured role agent)", mgr.startAgents)
 		}
 		if !rt.IsInCrashLoop("deacon") {
 			t.Fatal("stale ErrAlreadyRunning result cleared crash-loop latch")

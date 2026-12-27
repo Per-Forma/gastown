@@ -181,6 +181,9 @@ func runStart(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return fmt.Errorf("not in a Gas Town workspace: %w", err)
 	}
+	if err := config.ValidatePersistentAssignments(townRoot); err != nil {
+		return fmt.Errorf("hosted-policy preflight failed before startup: %w", err)
+	}
 
 	// Apply ephemeral cost tier if specified
 	if startCostTier != "" {

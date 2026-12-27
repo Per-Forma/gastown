@@ -15,6 +15,7 @@ import (
 	"github.com/steveyegge/gastown/internal/config"
 	"github.com/steveyegge/gastown/internal/deacon"
 	"github.com/steveyegge/gastown/internal/dog"
+	"github.com/steveyegge/gastown/internal/hosted"
 	"github.com/steveyegge/gastown/internal/polecat"
 	"github.com/steveyegge/gastown/internal/util"
 )
@@ -166,6 +167,9 @@ func (e *daemonModelCrashExecutor) LMWatchdog() (modelCrashWatchdog, error) {
 }
 
 func (e *daemonModelCrashExecutor) Restart(candidate modelCrashSession, agent string) error {
+	if strings.HasPrefix(agent, "opencode-go") {
+		return fmt.Errorf("direct hosted restart denied: broker lease required")
+	}
 	if candidate.Role == "dog" {
 		return e.restartDog(candidate, agent)
 	}
@@ -180,6 +184,32 @@ func (e *daemonModelCrashExecutor) Restart(candidate modelCrashSession, agent st
 		return fmt.Errorf("gt %s: %w: %s", strings.Join(args, " "), err, strings.TrimSpace(string(output)))
 	}
 	return nil
+}
+
+func (e *daemonModelCrashExecutor) RestartHosted(candidate modelCrashSession, request hosted.Request) (string, error) {
+	b := hosted.New(e.daemon.config.TownRoot)
+	lease, err := b.Acquire(request)
+	if err != nil {
+		return "", fmt.Errorf("hosted broker denied continuation: %w", err)
+	}
+	args, err := modelCrashRestartArgs(candidate, lease.Agent)
+	if err != nil {
+		_ = b.Release(lease.ID, request.Owner, err.Error())
+		return "", err
+	}
+	args = append(args, "--hosted-lease", lease.ID, "--hosted-owner", request.Owner)
+	cmd := exec.Command(e.daemon.gtPath, args...)
+	cmd.Dir = e.daemon.config.TownRoot
+	util.SetDetachedProcessGroup(cmd)
+	if output, runErr := cmd.CombinedOutput(); runErr != nil {
+		_ = b.Release(lease.ID, request.Owner, "restart failed: "+runErr.Error())
+		return "", fmt.Errorf("gt %s: %w: %s", strings.Join(args, " "), runErr, strings.TrimSpace(string(output)))
+	}
+	return lease.ID, nil
+}
+
+func (e *daemonModelCrashExecutor) CompleteHosted(leaseID, outcome string, useful bool) error {
+	return hosted.New(e.daemon.config.TownRoot).Complete(leaseID, "daemon/model-crash-supervisor", outcome, useful)
 }
 
 func (e *daemonModelCrashExecutor) restartDog(candidate modelCrashSession, agent string) error {

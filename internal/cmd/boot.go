@@ -10,8 +10,10 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/steveyegge/gastown/internal/boot"
+	"github.com/steveyegge/gastown/internal/config"
 	"github.com/steveyegge/gastown/internal/daemon"
 	"github.com/steveyegge/gastown/internal/deacon"
+	"github.com/steveyegge/gastown/internal/hosted"
 	"github.com/steveyegge/gastown/internal/session"
 	"github.com/steveyegge/gastown/internal/style"
 	"github.com/steveyegge/gastown/internal/tmux"
@@ -22,6 +24,8 @@ var (
 	bootStatusJSON    bool
 	bootDegraded      bool
 	bootAgentOverride string
+	bootHostedLease   string
+	bootHostedOwner   string
 )
 
 var bootCmd = &cobra.Command{
@@ -91,6 +95,8 @@ func init() {
 	bootStatusCmd.Flags().BoolVar(&bootStatusJSON, "json", false, "Output as JSON")
 	bootTriageCmd.Flags().BoolVar(&bootDegraded, "degraded", false, "Run in degraded mode (no tmux)")
 	bootSpawnCmd.Flags().StringVar(&bootAgentOverride, "agent", "", "Agent alias to run Boot with (overrides town default)")
+	bootSpawnCmd.Flags().StringVar(&bootHostedLease, "hosted-lease", "", "Broker lease ID (required for hosted Boot)")
+	bootSpawnCmd.Flags().StringVar(&bootHostedOwner, "hosted-owner", "boot", "Owner identity recorded on the hosted lease")
 
 	bootCmd.AddCommand(bootStatusCmd)
 	bootCmd.AddCommand(bootSpawnCmd)
@@ -211,12 +217,30 @@ func runBootSpawn(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("saving status: %w", err)
 	}
 
-	// Spawn Boot
-	if err := b.Spawn(bootAgentOverride); err != nil {
-		status.Error = err.Error()
+	// Hosted runtimes are launchable only through an atomically consumed lease.
+	// Merely supplying --agent opencode-go is intentionally rejected.
+	var spawnErr error
+	if bootHostedLease != "" {
+		broker := hosted.New(b.TownRoot())
+		lease, consumeErr := broker.Consume(bootHostedLease, bootHostedOwner)
+		if consumeErr != nil {
+			return fmt.Errorf("consuming hosted lease: %w", consumeErr)
+		}
+		spawnErr = b.SpawnHosted(lease.Agent, lease.ID, bootHostedOwner, lease.Provider, lease.Model)
+		if spawnErr != nil {
+			_ = broker.Release(lease.ID, bootHostedOwner, "boot launch failed: "+spawnErr.Error())
+		}
+	} else {
+		if rc, _, resolveErr := config.ResolveAgentConfigWithOverride(b.TownRoot(), "", bootAgentOverride); bootAgentOverride != "" && resolveErr == nil && config.RuntimeIsHosted(rc) {
+			return fmt.Errorf("hosted Boot requires --hosted-lease; acquire one with 'gt hosted lease acquire'")
+		}
+		spawnErr = b.Spawn(bootAgentOverride)
+	}
+	if spawnErr != nil {
+		status.Error = spawnErr.Error()
 		status.CompletedAt = time.Now()
 		_ = b.SaveStatus(status)
-		return fmt.Errorf("spawning boot: %w", err)
+		return fmt.Errorf("spawning boot: %w", spawnErr)
 	}
 
 	if b.IsDegraded() {

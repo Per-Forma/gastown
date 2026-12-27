@@ -78,3 +78,55 @@ func TestDetectModelCrashUsesCapturedFatalSignatureOnly(t *testing.T) {
 		})
 	}
 }
+
+func TestDetectModelCrashRecognizesExactLMStudioParserFailure(t *testing.T) {
+	t.Parallel()
+
+	const parserFailure = `Engine protocol predict request returned 400: {"error":{"code":400,
+"message":"Unable to generate parser for this template. Automatic parser generation failed:
+Error: Jinja Exception: System message must be at the beginning.","type":"invalid_request_error"}}`
+	tests := []struct {
+		name   string
+		output string
+		want   bool
+	}{
+		{name: "exact terminal parser failure", output: parserFailure, want: true},
+		{
+			name: "OpenCode footer remains current parser failure",
+			output: parserFailure + `
+│ Build · Qwen3.6 27B MLX (local, loaded)
+│ LM Studio (local)
+│ /Users/alice/gt/mayor · 60% context`,
+			want: true,
+		},
+		{
+			name: "terminal hard wraps exact parser signature",
+			output: `Engine protocol predict request returned 400: {"error":{"code":400,
+┃ "message":"Unable to generate parser for this template. Automatic
+┃ parser generation failed: Error: Jinja Exception: System
+┃ message must be at the beginning.","type":"invalid_request_error"}}
+┃ Build · Qwen3.6 27B MLX (local, loaded)
+┃ LM Studio (local)
+┃ /Users/alice/gt/mayor`,
+			want: true,
+		},
+		{name: "unrelated HTTP 400", output: `Engine protocol predict request returned 400: invalid request`, want: false},
+		{name: "parser error without exact system exception", output: `Engine protocol predict request returned 400: Unable to generate parser for this template. Automatic parser generation failed: unknown filter`, want: false},
+		{name: "Jinja exception without protocol 400", output: `Unable to generate parser for this template. Automatic parser generation failed: System message must be at the beginning.`, want: false},
+		{name: "stale scrollback followed by progress", output: parserFailure + "\nassistant: continued successfully", want: false},
+	}
+
+	for _, tt := range tests {
+		tt := tt
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			fingerprint, got := DetectModelCrash(tt.output)
+			if got != tt.want {
+				t.Fatalf("DetectModelCrash() matched = %v, want %v", got, tt.want)
+			}
+			if got && fingerprint != ModelParserFatalFingerprint {
+				t.Fatalf("fingerprint = %q, want %q", fingerprint, ModelParserFatalFingerprint)
+			}
+		})
+	}
+}

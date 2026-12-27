@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/steveyegge/gastown/internal/atomicfile"
+	"github.com/steveyegge/gastown/internal/hosted"
 	"github.com/steveyegge/gastown/internal/session"
 )
 
@@ -16,6 +17,7 @@ const (
 	modelCrashScanInterval          = 60 * time.Second
 	modelCrashObservationMaxGap     = 2 * modelCrashScanInterval
 	modelCrashWatchdogMaxAge        = 2 * time.Minute
+	modelCrashCapabilityMaxAge      = 60 * time.Minute
 	modelCrashControlProbeInterval  = 30 * time.Minute
 	modelCrashProgressResetInterval = 30 * time.Minute
 	modelStallNudgeAfter            = 15 * time.Minute
@@ -45,8 +47,9 @@ type modelCrashSession struct {
 }
 
 type modelCrashWatchdog struct {
-	Status    string    `json:"status"`
-	CheckedAt time.Time `json:"checked_at"`
+	Status                    string    `json:"status"`
+	CheckedAt                 time.Time `json:"checked_at"`
+	LastCapabilityCanaryEpoch int64     `json:"last_capability_canary_epoch"`
 }
 
 type modelCrashRecoveryPolicy struct {
@@ -74,6 +77,50 @@ type modelCrashExecutor interface {
 	Alert(string, string) error
 }
 
+type modelCrashHostedExecutor interface {
+	RestartHosted(modelCrashSession, hosted.Request) (string, error)
+	CompleteHosted(string, string, bool) error
+}
+
+func (s *modelCrashSupervisor) restartHosted(candidate modelCrashSession, state *modelCrashSessionState) (string, error) {
+	req := hosted.Request{
+		IncidentID: state.IncidentID, Fingerprint: state.IncidentID + ":" + state.WorkUnit,
+		Class: hosted.ModelCrashContinuation, LocalAttempts: 2,
+		LocalEvidence: "repeated confirmed fatal model crash after one local restart",
+		Dossier:       fmt.Sprintf("identity=%s work_unit=%s kind=%s", candidate.Identity, candidate.WorkUnit, state.Kind),
+		SuccessCheck:  "active work resumes and the daemon observes a durable heartbeat or relevant commit",
+		Verifier:      "daemon/model-crash-supervisor", Model: "opencode-go/qwen3.7-max",
+		EstimatedCost: 0.50, Owner: "daemon/model-crash-supervisor",
+	}
+	if state.Kind == "session-stall" && !state.StallStartedAt.IsZero() {
+		req.Class = hosted.DiversityAssist
+		req.ActiveWork = true
+		req.ElapsedMinutes = int(s.clock.Now().Sub(state.StallStartedAt).Minutes())
+		if req.ElapsedMinutes < 60 {
+			req.ElapsedMinutes = 60
+		}
+		req.SelectionIntent = "diversity"
+		req.SourceFamily = "qwen"
+		req.Model = ""
+	}
+	if e, ok := s.executor.(modelCrashHostedExecutor); ok {
+		return e.RestartHosted(candidate, req)
+	}
+	// Test and third-party executors predating the broker retain the interface;
+	// the production executor implements RestartHosted and rejects direct Go.
+	return "", s.executor.Restart(candidate, "opencode-go")
+}
+
+func (s *modelCrashSupervisor) completeHosted(state *modelCrashSessionState, outcome string, useful bool) {
+	if state == nil || state.HostedLeaseID == "" {
+		return
+	}
+	if e, ok := s.executor.(modelCrashHostedExecutor); ok {
+		_ = e.CompleteHosted(state.HostedLeaseID, outcome, useful)
+	}
+	state.HostedLeaseID = ""
+}
+
 type modelCrashSessionState struct {
 	SessionName           string    `json:"session_name"`
 	IncidentID            string    `json:"incident_id"`
@@ -94,6 +141,7 @@ type modelCrashSessionState struct {
 	LeaseOwner            string    `json:"lease_owner,omitempty"`
 	StallStartedAt        time.Time `json:"stall_started_at,omitempty"`
 	StallNudges           int       `json:"stall_nudges,omitempty"`
+	HostedLeaseID         string    `json:"hosted_lease_id,omitempty"`
 }
 
 type modelCrashState struct {
@@ -262,6 +310,10 @@ func (s *modelCrashSupervisor) Scan() error {
 			if current == nil || strings.TrimSpace(candidate.Output) == "" {
 				continue
 			}
+			if current.HostedLeaseID != "" && !candidate.HeartbeatAt.IsZero() && now.Sub(candidate.HeartbeatAt) <= modelCrashObservationMaxGap {
+				s.completeHosted(current, "daemon independently observed a fresh heartbeat without the fatal signature", true)
+				changed = true
+			}
 			if current.ProgressSince.IsZero() {
 				current.ProgressSince = now
 				changed = true
@@ -352,12 +404,14 @@ func (s *modelCrashSupervisor) Scan() error {
 			if err := s.save(); err != nil {
 				return err
 			}
-			if err := s.executor.Restart(candidate, "opencode-go"); err != nil {
+			leaseID, hostedErr := s.restartHosted(candidate, current)
+			if hostedErr != nil {
 				current.RecoveryAction = "go-continuation-failed"
 				current.RecoveryExhausted = true
 				s.alertOnce(current.IncidentID+":go-continuation-failed",
-					fmt.Sprintf("OpenCode Go continuation failed for %s: %v", candidate.Identity, err))
+					fmt.Sprintf("OpenCode Go continuation failed for %s: %v", candidate.Identity, hostedErr))
 			} else {
+				current.HostedLeaseID = leaseID
 				current.RecoveryAction = "go-continuation"
 				current.Tier = "go"
 				current.RecoveryExhausted = false
@@ -425,12 +479,14 @@ func (s *modelCrashSupervisor) handleStall(candidate modelCrashSession, current 
 			current.RecoveryExhausted = true
 			return true
 		}
-		if err := s.executor.Restart(candidate, "opencode-go"); err != nil {
+		leaseID, hostedErr := s.restartHosted(candidate, current)
+		if hostedErr != nil {
 			current.RecoveryAction = "go-continuation-failed"
 			current.RecoveryExhausted = true
 			s.alertOnce(current.IncidentID+":go-continuation-failed",
-				fmt.Sprintf("OpenCode Go stall continuation failed for %s: %v", candidate.Identity, err))
+				fmt.Sprintf("OpenCode Go stall continuation failed for %s: %v", candidate.Identity, hostedErr))
 		} else {
+			current.HostedLeaseID = leaseID
 			current.RecoveryAction = "go-continuation"
 			current.RecoveryExhausted = false
 		}
@@ -551,6 +607,38 @@ func ValidateModelCrashWatchdog(townRoot string, now time.Time) error {
 		return fmt.Errorf("parsing LM watchdog state: %w", err)
 	}
 	return validateModelCrashWatchdog(watchdog, now)
+}
+
+// ReadModelCrashWatchdogStatus returns the operator-facing watchdog condition
+// without weakening ValidateModelCrashWatchdog's fresh-and-healthy recovery
+// contract. A durable incident latch can remain awaiting-human while its last
+// successful capability verification becomes stale; Status and Doctor must
+// expose that as capability-stale rather than mislabeling a readable watchdog
+// as missing or corrupt.
+func ReadModelCrashWatchdogStatus(townRoot string) (string, error) {
+	path := filepath.Join(townRoot, "deacon", "lmstudio-watchdog.json")
+	data, err := os.ReadFile(path) //nolint:gosec // path is derived from discovered town root
+	if err != nil {
+		return "", err
+	}
+	var watchdog modelCrashWatchdog
+	if err := json.Unmarshal(data, &watchdog); err != nil {
+		return "", err
+	}
+	if watchdog.Status == "" {
+		return "", fmt.Errorf("LM watchdog has no status")
+	}
+	if watchdog.Status == "capability-stale" {
+		return watchdog.Status, nil
+	}
+	if watchdog.LastCapabilityCanaryEpoch > 0 {
+		lastCapability := time.Unix(watchdog.LastCapabilityCanaryEpoch, 0)
+		age := time.Since(lastCapability)
+		if age >= modelCrashCapabilityMaxAge {
+			return "capability-stale", nil
+		}
+	}
+	return watchdog.Status, nil
 }
 
 // IsModelCrashRecoveryProvisioned reports whether this town has opted into the

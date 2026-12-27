@@ -202,6 +202,9 @@ func (m *Manager) StartACP(ctx context.Context, agentOverride, rigName string) e
 	if err != nil {
 		return fmt.Errorf("resolving agent config: %w", err)
 	}
+	if err := config.ValidatePersistentRuntime(m.townRoot, "mayor", agentName, rc); err != nil {
+		return err
+	}
 
 	if !config.RuntimeConfigSupportsACP(rc) {
 		return fmt.Errorf("agent '%s' does not support ACP. Use an ACP-compatible agent like 'opencode'.", agentName)

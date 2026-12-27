@@ -76,6 +76,12 @@ type SessionStartOptions struct {
 	// If set, GT_AGENT is written to the tmux session environment table so that
 	// IsAgentAlive and waitForPolecatReady read the correct process names.
 	Agent string
+
+	// Hosted fields are reserved for launch-scoped broker metadata. Strings
+	// keep SessionStartOptions comparable in lifecycle tests.
+	HostedLeaseID string
+	HostedOwner   string
+	HostedModel   string
 }
 
 // SessionInfo contains information about a running polecat session.
@@ -318,6 +324,11 @@ func (m *SessionManager) polecatSlot(polecat string) int {
 
 // Start creates and starts a new session for a polecat.
 func (m *SessionManager) Start(polecat string, opts SessionStartOptions) error {
+	if opts.HostedLeaseID == "" && os.Getenv("GT_HOSTED_LEASE_ID") != "" {
+		opts.HostedLeaseID = os.Getenv("GT_HOSTED_LEASE_ID")
+		opts.HostedOwner = os.Getenv("GT_HOSTED_OWNER")
+		opts.HostedModel = os.Getenv("GT_HOSTED_MODEL")
+	}
 	if !m.hasPolecat(polecat) {
 		return fmt.Errorf("%w: %s", ErrPolecatNotFound, polecat)
 	}
@@ -385,6 +396,16 @@ func (m *SessionManager) Start(polecat string, opts SessionStartOptions) error {
 	} else {
 		runtimeConfig = config.ResolveRoleAgentConfig("polecat", townRoot, m.rig.Path)
 	}
+	if policy, policyErr := config.LoadHostedPolicy(townRoot); policyErr != nil {
+		return fmt.Errorf("loading hosted policy: %w", policyErr)
+	} else if policy != nil && config.RuntimeIsHosted(runtimeConfig) {
+		if opts.Command != "" {
+			return fmt.Errorf("prebuilt commands cannot launch a hosted polecat")
+		}
+		if opts.HostedLeaseID == "" || opts.HostedOwner == "" || opts.HostedModel == "" {
+			return fmt.Errorf("hosted polecat requires a consumed broker lease, owner, and exact model")
+		}
+	}
 
 	// Ensure runtime settings exist in the shared polecats parent directory.
 	// Settings are passed to Claude Code via --settings flag.
@@ -415,7 +436,7 @@ func (m *SessionManager) Start(polecat string, opts SessionStartOptions) error {
 	command := opts.Command
 	if command == "" {
 		var err error
-		command, err = config.BuildStartupCommandFromConfig(config.AgentEnvConfig{
+		startupCfg := config.AgentEnvConfig{
 			Role:        "polecat",
 			Rig:         m.rig.Name,
 			AgentName:   polecat,
@@ -424,7 +445,16 @@ func (m *SessionManager) Start(polecat string, opts SessionStartOptions) error {
 			Issue:       opts.Issue,
 			Topic:       "assigned",
 			SessionName: sessionID,
-		}, m.rig.Path, beacon, opts.Agent)
+		}
+		if opts.HostedLeaseID != "" {
+			env := config.AgentEnv(startupCfg)
+			env["GT_HOSTED_LEASE_ID"] = opts.HostedLeaseID
+			env["GT_HOSTED_OWNER"] = opts.HostedOwner
+			env["GT_HOSTED_MODEL"] = opts.HostedModel
+			command, err = config.BuildStartupCommandWithAgentOverride(env, m.rig.Path, beacon, opts.Agent)
+		} else {
+			command, err = config.BuildStartupCommandFromConfig(startupCfg, m.rig.Path, beacon, opts.Agent)
+		}
 		if err != nil {
 			return fmt.Errorf("building startup command: %w", err)
 		}
@@ -460,6 +490,12 @@ func (m *SessionManager) Start(polecat string, opts SessionStartOptions) error {
 	envVars["GT_TOWN_ROOT"] = townRoot
 	envVars["GT_RUN"] = runID
 	envVars["POLECAT_SLOT"] = fmt.Sprintf("%d", m.polecatSlot(polecat))
+	if opts.HostedLeaseID != "" {
+		envVars["GT_HOSTED_LEASE_ID"] = opts.HostedLeaseID
+		envVars["GT_HOSTED_OWNER"] = opts.HostedOwner
+		envVars["GT_HOSTED_MODEL"] = opts.HostedModel
+		envVars["GT_HOSTED_AGENT"] = opts.Agent
+	}
 	envVars["GT_PROCESS_NAMES"] = strings.Join(config.ResolveProcessNames(runtimeConfig.ResolvedAgent, runtimeConfig.Command, runtimeConfig.Args...), ",")
 	if polecatGitBranch != "" {
 		envVars["GT_BRANCH"] = polecatGitBranch

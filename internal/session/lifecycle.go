@@ -3,6 +3,7 @@ package session
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"sort"
@@ -157,7 +158,6 @@ func StartSession(t *tmux.Tmux, cfg SessionConfig) (_ *StartResult, retErr error
 	if cfg.Role == "" {
 		return nil, fmt.Errorf("Role is required")
 	}
-
 	// 1. Resolve runtime config.
 	runtimeConfig := config.ResolveRoleAgentConfig(cfg.Role, cfg.TownRoot, cfg.RigPath)
 	if cfg.AgentOverride != "" {
@@ -166,6 +166,24 @@ func StartSession(t *tmux.Tmux, cfg SessionConfig) (_ *StartResult, retErr error
 			return nil, fmt.Errorf("resolving agent config for %s: %w", cfg.AgentOverride, err)
 		}
 		runtimeConfig = rc
+	}
+	agentName := runtimeConfig.ResolvedAgent
+	if cfg.AgentOverride != "" {
+		agentName = strings.Fields(cfg.AgentOverride)[0]
+	}
+	if policy, policyErr := config.LoadHostedPolicy(cfg.TownRoot); policyErr != nil {
+		return nil, fmt.Errorf("loading hosted policy: %w", policyErr)
+	} else if policy != nil {
+		if config.RuntimeIsHosted(runtimeConfig) {
+			if cfg.Command != "" {
+				return nil, errors.New("prebuilt commands cannot launch a hosted runtime; the broker launcher must pin the model")
+			}
+			if cfg.Role != "boot" && cfg.Role != "polecat" {
+				return nil, fmt.Errorf("hosted runtime cannot launch persistent role %s", cfg.Role)
+			}
+		} else if err := config.ValidatePersistentRuntime(cfg.TownRoot, cfg.Role, agentName, runtimeConfig); err != nil {
+			return nil, err
+		}
 	}
 
 	// 2. Ensure settings/plugins exist for the agent.
@@ -467,12 +485,13 @@ func buildPrompt(cfg SessionConfig) string {
 
 // buildCommand creates the startup command using the config package.
 func buildCommand(cfg SessionConfig, prompt string) (string, error) {
-	if cfg.AgentOverride != "" {
-		return config.BuildAgentStartupCommandWithAgentOverride(
-			cfg.Role, cfg.RigName, cfg.TownRoot, cfg.RigPath, prompt, cfg.AgentOverride)
+	envVars := config.AgentEnv(config.AgentEnvConfig{
+		Role: cfg.Role, Rig: cfg.RigName, TownRoot: cfg.TownRoot, AgentName: cfg.AgentName,
+	})
+	for k, v := range cfg.ExtraEnv {
+		envVars[k] = v
 	}
-	return config.BuildAgentStartupCommand(
-		cfg.Role, cfg.RigName, cfg.TownRoot, cfg.RigPath, prompt), nil
+	return config.BuildStartupCommandWithAgentOverride(envVars, cfg.RigPath, prompt, cfg.AgentOverride)
 }
 
 // ShutdownDelay is the standard delay after session creation.

@@ -73,7 +73,7 @@ When `await-signal` outputs `EFFORT: full`, run all steps thoroughly (normal mod
 
 The goal: idle cycles should burn ~10% of the tokens a full patrol uses."""
 formula = "mol-deacon-patrol"
-version = 15
+version = 17
 
 [vars]
 [vars.wisp_type]
@@ -282,12 +282,18 @@ gt dolt kill-imposters 2>/dev/null || true
 
 **2. Stale test temp dirs**
 
-Glob `beads-test-dolt-*` and `beads-bd-tests-*` in TMPDIR. If the directory
-name contains a PID and that PID is dead, clean up.
+Enumerate `beads-test-dolt-*` and `beads-bd-tests-*` in TMPDIR with `find`. Do
+not use bare shell globs: patrol commands may run in zsh, where an unmatched
+glob aborts before the loop's existence guard can run. If the directory name
+contains a PID and that PID is dead, clean up.
 
 ```bash
+set -o pipefail
 TMPDIR="${TMPDIR:-/tmp}"
-for dir in "$TMPDIR"/beads-test-dolt-* "$TMPDIR"/beads-bd-tests-*; do
+{
+  find "$TMPDIR" -mindepth 1 -maxdepth 1 -type d -name 'beads-test-dolt-*' -print0
+  find "$TMPDIR" -mindepth 1 -maxdepth 1 -type d -name 'beads-bd-tests-*' -print0
+} | while IFS= read -r -d '' dir; do
   [ -d "$dir" ] || continue
   # Extract PID from dir name if present, or check if any process has it open
   # Use lsof to check if any process is using files in this dir
@@ -300,10 +306,14 @@ done
 
 **3. Stale PID/lock files**
 
-Scan for dead PID files in /tmp:
+Scan for dead PID files in /tmp with quoted `find` name patterns:
 
 ```bash
-for pidfile in /tmp/dolt-test-server-*.pid /tmp/beads-test-dolt-*.pid; do
+set -o pipefail
+{
+  find /tmp -mindepth 1 -maxdepth 1 -type f -name 'dolt-test-server-*.pid' -print0
+  find /tmp -mindepth 1 -maxdepth 1 -type f -name 'beads-test-dolt-*.pid' -print0
+} | while IFS= read -r -d '' pidfile; do
   [ -f "$pidfile" ] || continue
   PID=$(cat "$pidfile" 2>/dev/null)
   if [ -n "$PID" ] && ! kill -0 "$PID" 2>/dev/null; then
@@ -314,16 +324,19 @@ done
 
 **4. Dead dog worktrees**
 
-If a dog's tmux session is dead but worktree dirs remain, prune them.
+If a dog's tmux session is dead but worktree dirs remain, prune them. Use
+`find` so an empty dog pool is a successful no-op in both bash and zsh.
 
 ```bash
-# For each dog directory
-for dogdir in ~/gt/deacon/dogs/*/; do
+set -o pipefail
+find "$HOME/gt/deacon/dogs" -mindepth 1 -maxdepth 1 -type d -print0 2>/dev/null |
+while IFS= read -r -d '' dogdir; do
   DOG=$(basename "$dogdir")
   # Check if dog has a live tmux session
   if ! tmux has-session -t "dog-$DOG" 2>/dev/null; then
     # Dog session is dead - check for leftover worktree dirs
-    for rigrepo in "$dogdir"*/; do
+    find "$dogdir" -mindepth 1 -maxdepth 1 -type d -print0 |
+    while IFS= read -r -d '' rigrepo; do
       [ -d "$rigrepo/.git" ] || continue
       # Worktree exists but session is dead - prune it
       git -C "$rigrepo" worktree list 2>/dev/null
@@ -1183,13 +1196,11 @@ needs = ["patrol-cleanup"]
 description = """
 Check own context limit.
 
-The Deacon runs in a Claude session with finite context. Check if approaching the limit:
+Do not invoke a CLI command for context usage; this Gas Town build has no
+context subcommand. Make a one-sentence self-assessment from the conversation
+length and your ability to retain the current patrol state.
 
-```bash
-gt context --usage
-```
-
-If context is high (>80%), prepare for handoff:
+If context appears high or you are uncertain, prepare for handoff:
 - Summarize current state
 - Note any pending work
 - Write handoff to molecule state
@@ -1217,6 +1228,15 @@ Use await-signal with exponential backoff to wait for activity:
 gt mol step await-signal --agent-bead hq-deacon \
   --backoff-base 60s --backoff-mult 2 --backoff-max 15m
 ```
+
+Run this exact command directly. Do not pipe it through `head` or `tail`; those
+pipelines buffer output and can hide the command's exit status. Set the outer
+Bash-tool timeout to at least 16 minutes. When combining shell operations is
+unavoidable, start the invocation with `set -o pipefail`.
+
+Use only commands documented in this formula. Before adding any other `gt` or
+`bd` invocation, check the relevant parent command's `--help` output instead of
+guessing a command or flag.
 
 This command:
 1. Subscribes to `bd activity --follow` (beads activity feed)

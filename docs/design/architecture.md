@@ -286,7 +286,7 @@ trigger GitHub Actions release workflows that build and publish everything.
 | **GitHub Releases** | Platform binaries (darwin/linux/windows, amd64/arm64) + checksums | GoReleaser on tag push |
 | **Homebrew** | `brew install steveyegge/gastown/gt` — formula auto-updated on release | `update-homebrew` job pushes to `steveyegge/homebrew-gastown` |
 | **npm** | `npx @gastown/gt` — wrapper that downloads the correct binary | OIDC trusted publishing (no token) |
-| **Local build** | `go build -o $(go env GOPATH)/bin/gt ./cmd/gt` | Manual |
+| **Local build** | `make build && make safe-install` | Manual, atomic installation |
 
 ### Beads (`bd`)
 

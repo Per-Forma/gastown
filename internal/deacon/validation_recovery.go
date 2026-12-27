@@ -16,6 +16,7 @@ import (
 	"github.com/gofrs/flock"
 	"github.com/steveyegge/gastown/internal/atomicfile"
 	"github.com/steveyegge/gastown/internal/beads"
+	"github.com/steveyegge/gastown/internal/hosted"
 	"github.com/steveyegge/gastown/internal/util"
 )
 
@@ -79,6 +80,7 @@ type ValidationIncident struct {
 	TargetAgent       string                  `json:"target_agent,omitempty"`
 	LocalAttempts     int                     `json:"local_attempts"`
 	HostedAttempts    int                     `json:"hosted_attempts"`
+	HostedLeaseID     string                  `json:"hosted_lease_id,omitempty"`
 	MaxLocalAttempts  int                     `json:"max_local_attempts"`
 	MaxHostedAttempts int                     `json:"max_hosted_attempts"`
 	Status            string                  `json:"status"`
@@ -309,10 +311,27 @@ func loadValidationRecoveryConfig(townRoot, rigName string) (*ValidationRecovery
 }
 
 var (
-	dispatchValidationRepairFn = dispatchValidationRepair
-	createValidationRepairFn   = createValidationRepair
-	escalateValidationFn       = escalateValidationToMayor
+	dispatchValidationRepairFn       = dispatchValidationRepair
+	dispatchValidationHostedRepairFn = dispatchValidationRepairWithLease
+	acquireValidationHostedLeaseFn   = acquireValidationHostedLease
+	createValidationRepairFn         = createValidationRepair
+	escalateValidationFn             = escalateValidationToMayor
 )
+
+func acquireValidationHostedLease(townRoot, incidentID, fingerprint string, event ValidationFailure) (string, error) {
+	lease, err := hosted.New(townRoot).Acquire(hosted.Request{
+		IncidentID: incidentID, Fingerprint: fingerprint, Class: hosted.ValidationRepair,
+		LocalAttempts: 1, LocalEvidence: "one local repair attempt failed",
+		Dossier:      truncateValidationEvidence(event.Summary + "\n" + event.Evidence),
+		SuccessCheck: "recorded failing command and configured full suite pass",
+		Verifier:     "refinery validation", Model: "opencode-go/qwen3.7-max",
+		EstimatedCost: .50, Owner: "deacon/validation-recovery",
+	})
+	if err != nil {
+		return "", err
+	}
+	return lease.ID, nil
+}
 
 // ProcessValidationFailure records a confirmed failure before taking action,
 // deduplicates repeat observations, and enforces the hosted-attempt boundary.
@@ -333,6 +352,7 @@ func ProcessValidationFailure(townRoot string, raw ValidationFailure) *Validatio
 	var incidentID string
 	var repairBead string
 	var action string
+	var hostedLeaseID string
 
 	err = withValidationState(townRoot, func(state *ValidationState) error {
 		incident := findActiveIncident(state, event)
@@ -467,7 +487,22 @@ func ProcessValidationFailure(townRoot string, raw ValidationFailure) *Validatio
 		if event.Phase == "post-merge" {
 			beadID = repairBead
 		}
-		err = dispatchValidationRepairFn(townRoot, beadID, event.Rig, event.Branch, targetAgent, incidentID)
+		if hostedAttempt {
+			var leaseErr error
+			hostedLeaseID, leaseErr = acquireValidationHostedLeaseFn(townRoot, incidentID, fingerprint, event)
+			if leaseErr != nil {
+				err = fmt.Errorf("hosted broker denied validation repair: %w", leaseErr)
+			} else if lease, lookupErr := hosted.New(townRoot).GetLease(hostedLeaseID); lookupErr == nil {
+				targetAgent = lease.Agent
+			}
+		}
+		if err == nil {
+			if hostedAttempt {
+				err = dispatchValidationHostedRepairFn(townRoot, beadID, event.Rig, event.Branch, targetAgent, incidentID, hostedLeaseID)
+			} else {
+				err = dispatchValidationRepairFn(townRoot, beadID, event.Rig, event.Branch, targetAgent, incidentID)
+			}
+		}
 	}
 
 	stateErr := withValidationState(townRoot, func(state *ValidationState) error {
@@ -481,6 +516,7 @@ func ProcessValidationFailure(townRoot string, raw ValidationFailure) *Validatio
 			if hostedAttempt {
 				incident.Status = "hosted-dispatched"
 				incident.HostedAttempts++
+				incident.HostedLeaseID = hostedLeaseID
 			} else {
 				incident.Status = "local-dispatched"
 				incident.LocalAttempts++
@@ -503,10 +539,17 @@ func ProcessValidationFailure(townRoot string, raw ValidationFailure) *Validatio
 }
 
 func dispatchValidationRepair(townRoot, beadID, rigName, branch, agent, incidentID string) error {
+	return dispatchValidationRepairWithLease(townRoot, beadID, rigName, branch, agent, incidentID, "")
+}
+
+func dispatchValidationRepairWithLease(townRoot, beadID, rigName, branch, agent, incidentID, leaseID string) error {
 	if beadID == "" {
 		return errors.New("repair bead is empty")
 	}
 	args := []string{"sling", beadID, rigName, "--force", "--no-convoy", "--agent", agent}
+	if leaseID != "" {
+		args = append(args, "--hosted-lease", leaseID, "--hosted-owner", "deacon/validation-recovery")
+	}
 	if branch != "" {
 		args = append(args, "--branch", branch)
 	}
@@ -617,6 +660,7 @@ Automatic dispatch is stopped. Investigate manually; do not weaken valid validat
 // ResolveValidationIncidents marks matching active incidents resolved.
 func ResolveValidationIncidents(townRoot, incidentID, rigName, sourceIssue, phase string) (int, error) {
 	resolved := 0
+	var hostedLeases []string
 	err := withValidationState(townRoot, func(state *ValidationState) error {
 		now := time.Now().UTC()
 		for id, incident := range state.Incidents {
@@ -637,11 +681,19 @@ func ResolveValidationIncidents(townRoot, incidentID, rigName, sourceIssue, phas
 			}
 			incident.Status = "resolved"
 			incident.ResolvedAt = now
+			if incident.HostedLeaseID != "" {
+				hostedLeases = append(hostedLeases, incident.HostedLeaseID)
+			}
 			incident.UpdatedAt = now
 			resolved++
 		}
 		return nil
 	})
+	if err == nil {
+		for _, leaseID := range hostedLeases {
+			_ = hosted.New(townRoot).Complete(leaseID, "deacon/validation-recovery", "refinery independently verified the repaired branch", true)
+		}
+	}
 	return resolved, err
 }
 

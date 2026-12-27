@@ -47,6 +47,7 @@ func TestBootTriageFormulaRoutesWatchdogIncidentPhases(t *testing.T) {
 		"`go-exhausted`",
 		"`claude-last-ditch`",
 		"`recovered-by-claude`",
+		"`recovered-externally`",
 		"`report-pending`",
 		"`awaiting-human`",
 	} {
@@ -64,7 +65,7 @@ func TestBootTriageFormulaConstrainsIncidentRecoveryAgents(t *testing.T) {
 		`$GT_ROOT/deacon/recovery-incidents/<incident-id>.json`,
 		`status + $GT_AGENT`,
 		"incident scope",
-		"qwen/qwen3.6-35b-a3b",
+		"qwen/qwen3.6-27b@8bit",
 		"parallel=2",
 		"TTL=14400",
 		"exactly one invocation",
@@ -113,7 +114,7 @@ func TestBootTriageFormulaRequiresFiniteInfrastructureLadder(t *testing.T) {
 	for _, want := range []string{
 		"Only the watchdog may advance the finite Go → Claude → Codex ladder",
 		"`claude-last-ditch` | `claude`",
-		"`codex-last-ditch` | `codex`",
+		"`codex-last-ditch` | `codex-recovery`",
 		"Failure freezes the",
 		"incident in `awaiting-human`",
 		"Local mechanical recovery owns the 90-second head start before Go is spawned",

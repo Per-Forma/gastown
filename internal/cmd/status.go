@@ -85,6 +85,8 @@ type ModelCrashRecoveryStatus struct {
 	Exhausted           int                        `json:"exhausted"`
 	Incidents           []ModelCrashStatusIncident `json:"incidents,omitempty"`
 	WatchdogUnavailable bool                       `json:"watchdog_unavailable,omitempty"`
+	WatchdogDegraded    bool                       `json:"watchdog_degraded,omitempty"`
+	WatchdogStatus      string                     `json:"watchdog_status,omitempty"`
 	WatchdogError       string                     `json:"watchdog_error,omitempty"`
 	Error               string                     `json:"error,omitempty"`
 }
@@ -1120,7 +1122,12 @@ func loadModelCrashRecoveryStatus(townRoot string) *ModelCrashRecoveryStatus {
 	}
 	recovery := &ModelCrashRecoveryStatus{}
 	if err := daemon.ValidateModelCrashWatchdog(townRoot, time.Now()); err != nil {
-		recovery.WatchdogUnavailable = true
+		if watchdogStatus, statusErr := daemon.ReadModelCrashWatchdogStatus(townRoot); statusErr == nil && watchdogStatus == "capability-stale" {
+			recovery.WatchdogDegraded = true
+			recovery.WatchdogStatus = watchdogStatus
+		} else {
+			recovery.WatchdogUnavailable = true
+		}
 		recovery.WatchdogError = err.Error()
 	}
 	incidents, err := daemon.LoadModelCrashRecoveryIncidents(townRoot)
@@ -1146,7 +1153,7 @@ func loadModelCrashRecoveryStatus(townRoot string) *ModelCrashRecoveryStatus {
 			RecoveryExhausted: incident.RecoveryExhausted,
 		})
 	}
-	if len(recovery.Incidents) == 0 && !recovery.WatchdogUnavailable {
+	if len(recovery.Incidents) == 0 && !recovery.WatchdogUnavailable && !recovery.WatchdogDegraded {
 		return nil
 	}
 	sort.Slice(recovery.Incidents, func(i, j int) bool {
@@ -1250,6 +1257,9 @@ func outputStatusText(w io.Writer, status TownStatus) error {
 			style.Bold.Render("Model crash recovery:"))
 		if recovery.WatchdogUnavailable {
 			fmt.Fprintf(w, " %s", style.Warning.Render("watchdog unavailable: "+recovery.WatchdogError))
+		} else if recovery.WatchdogDegraded {
+			fmt.Fprintf(w, " %s", style.Warning.Render(
+				"watchdog degraded ("+recovery.WatchdogStatus+"): "+recovery.WatchdogError))
 		}
 		fmt.Fprintln(w)
 		if recovery.Error != "" {

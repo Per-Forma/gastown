@@ -1548,16 +1548,14 @@ func (d *Daemon) ensureDeaconRunningWithManager(mgr deaconProbeManager) {
 		return
 	}
 
-	agentOverride := ""
 	if crashLoopProbe {
 		if err := mgr.Stop(); err != nil && err != deacon.ErrNotRunning {
 			d.logger.Printf("Deacon local probe could not stop stale session: %v", err)
 			return
 		}
-		agentOverride = "opencode-local"
 	}
 
-	if err := mgr.Start(agentOverride); err != nil {
+	if err := mgr.Start(""); err != nil {
 		if err == deacon.ErrAlreadyRunning {
 			// Only an ordinary check may treat an existing process as success.
 			// A crash-loop probe with a stale heartbeat must keep the latch.
@@ -1595,9 +1593,10 @@ func (d *Daemon) ensureDeaconRunningWithManager(mgr deaconProbeManager) {
 }
 
 // authorizeDeaconRestart applies ordinary backoff plus the stricter
-// crash-loop probe gate. A latched probe is local-only, requires a fresh
-// healthy LM Studio watchdog observation, and bypasses CanRestart exactly once
-// because CanRestart deliberately remains false while the latch persists.
+// crash-loop probe gate. A latched probe starts Deacon with its configured
+// role agent, requires a fresh healthy LM Studio watchdog observation, and
+// bypasses CanRestart exactly once because CanRestart deliberately remains
+// false while the latch persists.
 func (d *Daemon) authorizeDeaconRestart(agentID string) bool {
 	allowed, _ := d.authorizeDeaconRestartDecision(agentID)
 	return allowed
@@ -1722,9 +1721,22 @@ func (d *Daemon) deaconGracePeriod() time.Duration {
 func (d *Daemon) checkDeaconHeartbeat() {
 	// Respect crash-loop guard: if the restart tracker says Deacon is in a
 	// crash loop, do not kill the session — the guard is deliberately holding
-	// off restarts to break the cycle. (Fixes #2086)
+	// off restarts to break the cycle. (Fixes #2086) A fresh heartbeat is
+	// still durable progress, so record it: otherwise a healthy Deacon could
+	// never clear the latch while LM-gated watchdog probes are blocked.
 	if d.restartTracker != nil && d.restartTracker.IsInCrashLoop("deacon") {
-		d.logger.Printf("Deacon is in crash-loop state, skipping heartbeat kill check")
+		hb := deacon.ReadHeartbeat(d.config.TownRoot)
+		if d.deaconHeartbeatFreshAt(hb, time.Now()) {
+			if hb != nil {
+				d.restartTracker.RecordProgress("deacon", hb.Timestamp)
+			}
+			d.restartTracker.RecordSuccess("deacon")
+			if err := d.restartTracker.Save(); err != nil {
+				d.logger.Printf("Warning: failed to persist latched Deacon progress: %v", err)
+			}
+		} else {
+			d.logger.Printf("Deacon is in crash-loop state, skipping heartbeat kill check")
+		}
 		return
 	}
 
@@ -1921,7 +1933,7 @@ func (d *Daemon) alertDeaconCrashLoopLatch() {
 }
 
 func (d *Daemon) alertDeaconCrashLoopLatchWithNotification(notify func(string, string) error) error {
-	const message = "Deacon crash loop latched after local restart failures without durable post-start progress. Hosted promotion is disabled; one local watchdog probe is allowed every 30 minutes."
+	const message = "Deacon crash loop latched after local restart failures without durable post-start progress. Watchdog probes start Deacon with its configured role agent; one probe is allowed every 30 minutes."
 	const subject = "DEACON_CRASH_LOOP_LATCHED"
 	d.logger.Printf("DEACON CRASH LOOP LATCHED: %s", message)
 	d.notifySlack("admin", "critical", message)

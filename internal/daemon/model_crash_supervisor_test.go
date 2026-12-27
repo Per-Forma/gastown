@@ -354,6 +354,7 @@ func TestModelCrashSupervisorRequiresFreshHealthyLMWatchdog(t *testing.T) {
 		err      error
 	}{
 		{name: "recovering", watchdog: modelCrashWatchdog{Status: "recovering-local", CheckedAt: now}},
+		{name: "capability stale", watchdog: modelCrashWatchdog{Status: "capability-stale", CheckedAt: now}},
 		{name: "stale", watchdog: modelCrashWatchdog{Status: "healthy", CheckedAt: now.Add(-modelCrashWatchdogMaxAge - time.Second)}},
 		{name: "unreadable", err: errors.New("read failed")},
 	}

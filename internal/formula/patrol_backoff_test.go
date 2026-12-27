@@ -133,6 +133,59 @@ func TestRigPatrolFormulasUseIsolatedQuietChannels(t *testing.T) {
 	if strings.Contains(witnessText, "gt session status <rig>/refinery") {
 		t.Fatal("Witness must not infer or manually inspect the Refinery session")
 	}
+	for _, want := range []string{
+		"Bash-tool timeout to at least 31 minutes",
+		"Do not pipe it through `head` or `tail`",
+	} {
+		if !strings.Contains(witnessText, want) {
+			t.Errorf("Witness wait guidance missing %q", want)
+		}
+	}
+}
+
+func TestPatrolFormulasAvoidUnsupportedCommands(t *testing.T) {
+	formulaNames := []string{
+		"mol-deacon-patrol.formula.toml",
+		"mol-witness-patrol.formula.toml",
+	}
+	unsupported := []string{
+		"gt context",
+		"gt wisp",
+		"gt mail seen",
+		"bd list --mine",
+		"bd list --labels",
+	}
+	for _, name := range formulaNames {
+		t.Run(name, func(t *testing.T) {
+			content, err := formulasFS.ReadFile("formulas/" + name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			text := string(content)
+			for _, command := range unsupported {
+				if strings.Contains(text, command) {
+					t.Errorf("%s contains unsupported command spelling %q", name, command)
+				}
+			}
+		})
+	}
+}
+
+func TestDeaconPatrolWaitPreservesExitStatus(t *testing.T) {
+	content, err := formulasFS.ReadFile("formulas/mol-deacon-patrol.formula.toml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(content)
+	for _, want := range []string{
+		"Bash-tool timeout to at least 16 minutes",
+		"Do not pipe it through `head` or `tail`",
+		"set -o pipefail",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("deacon patrol formula missing %q", want)
+		}
+	}
 }
 
 // TestPatrolFormulasHaveReportCycle verifies that all three patrol formulas

@@ -13,6 +13,7 @@ import (
 
 	"github.com/steveyegge/gastown/internal/beads"
 	"github.com/steveyegge/gastown/internal/config"
+	"github.com/steveyegge/gastown/internal/hosted"
 	"github.com/steveyegge/gastown/internal/util"
 )
 
@@ -359,7 +360,23 @@ func Redispatch(townRoot, beadID, sourceRig string, maxAttempts int, cooldown ti
 	}
 
 	// Re-dispatch via gt sling
-	err = slingBead(townRoot, beadID, targetRig, escalationAgent)
+	leaseID := ""
+	if strings.HasPrefix(escalationAgent, "opencode-go") {
+		attempts := beadState.AttemptCount + 1
+		if attempts < 2 {
+			attempts = 2
+		}
+		lease, leaseErr := hosted.New(townRoot).Acquire(hosted.Request{IncidentID: "recovered-" + beadID, Fingerprint: "recovered:" + beadID, Class: hosted.ModelCrashContinuation, LocalAttempts: attempts, LocalEvidence: "recovered work failed local execution repeatedly", Dossier: fmt.Sprintf("bead=%s rig=%s prior_attempts=%d", beadID, targetRig, beadState.AttemptCount), SuccessCheck: "witness observes durable work progress or a relevant commit", Verifier: "rig witness", Model: "opencode-go/qwen3.7-max", EstimatedCost: .50, Owner: "deacon/redispatch"})
+		if leaseErr != nil {
+			err = fmt.Errorf("hosted broker denied redispatch: %w", leaseErr)
+		} else {
+			leaseID = lease.ID
+			escalationAgent = lease.Agent
+		}
+	}
+	if err == nil {
+		err = slingBeadWithLease(townRoot, beadID, targetRig, escalationAgent, leaseID)
+	}
 	if err != nil {
 		result.Action = "error"
 		result.Error = fmt.Errorf("slinging bead to %s: %w", targetRig, err)
@@ -603,9 +620,16 @@ func configuredPolecatAgent(townRoot, rigName string) string {
 // slingBead dispatches a bead to a rig via gt sling.
 // If agent is non-empty, passes --agent <agent> to override the rig's default.
 func slingBead(townRoot, beadID, rig, agent string) error {
+	return slingBeadWithLease(townRoot, beadID, rig, agent, "")
+}
+
+func slingBeadWithLease(townRoot, beadID, rig, agent, leaseID string) error {
 	args := []string{"sling", beadID, rig, "--force", "--no-convoy"}
 	if agent != "" {
 		args = append(args, "--agent", agent)
+	}
+	if leaseID != "" {
+		args = append(args, "--hosted-lease", leaseID, "--hosted-owner", "deacon/redispatch")
 	}
 	cmd := exec.Command("gt", args...)
 	cmd.Dir = townRoot

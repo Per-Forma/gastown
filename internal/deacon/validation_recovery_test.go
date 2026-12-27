@@ -62,9 +62,13 @@ func TestProcessValidationFailureDispatchDeduplicateEscalate(t *testing.T) {
 	writeValidationPolicy(t, townRoot, "canary")
 
 	originalDispatch := dispatchValidationRepairFn
+	originalHostedDispatch := dispatchValidationHostedRepairFn
+	originalAcquire := acquireValidationHostedLeaseFn
 	originalEscalate := escalateValidationFn
 	t.Cleanup(func() {
 		dispatchValidationRepairFn = originalDispatch
+		dispatchValidationHostedRepairFn = originalHostedDispatch
+		acquireValidationHostedLeaseFn = originalAcquire
 		escalateValidationFn = originalEscalate
 	})
 
@@ -76,6 +80,12 @@ func TestProcessValidationFailureDispatchDeduplicateEscalate(t *testing.T) {
 			t.Fatalf("unexpected dispatch: bead=%s rig=%s branch=%s agent=%s", beadID, rigName, branch, agent)
 		}
 		return nil
+	}
+	dispatchValidationHostedRepairFn = func(townRoot, beadID, rigName, branch, agent, incidentID, leaseID string) error {
+		return dispatchValidationRepairFn(townRoot, beadID, rigName, branch, agent, incidentID)
+	}
+	acquireValidationHostedLeaseFn = func(townRoot, incidentID, fingerprint string, event ValidationFailure) (string, error) {
+		return "hl-test", nil
 	}
 	escalateValidationFn = func(townRoot, incidentID string, event ValidationFailure) error {
 		escalations++

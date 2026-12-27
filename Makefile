@@ -4,6 +4,8 @@ BINARY := gt
 BINARY_DESKTOP := gt-desktop
 BUILD_DIR := .
 INSTALL_DIR := $(HOME)/.local/bin
+INSTALL_HELPER := scripts/install-gt-binary.sh
+COMMIT_READER := scripts/installed-gt-commit.sh
 E2E_IMAGE ?= gastown-test
 E2E_BUILD_FLAGS ?=
 E2E_RUN_FLAGS ?= --rm
@@ -72,7 +74,7 @@ endif
 # the replaced binary broke session startup hooks → witness respawned → loop every 1-2 min.
 check-forward-only:
 ifndef SKIP_FORWARD_CHECK
-	@BINARY_COMMIT=$$($(INSTALL_DIR)/$(BINARY) version --verbose 2>/dev/null | grep -o '@[a-f0-9]*' | head -1 | tr -d '@'); \
+	@BINARY_COMMIT=$$($(COMMIT_READER) "$(INSTALL_DIR)/$(BINARY)"); \
 	if [ -n "$$BINARY_COMMIT" ] && [ "$$BINARY_COMMIT" != "unknown" ]; then \
 		HEAD_COMMIT=$$(git rev-parse HEAD 2>/dev/null); \
 		if [ "$$BINARY_COMMIT" = "$$HEAD_COMMIT" ] || [ "$$(git rev-parse --short HEAD)" = "$$BINARY_COMMIT" ]; then \
@@ -101,10 +103,7 @@ check-install-path:
 
 install: check-up-to-date build
 	@mkdir -p $(INSTALL_DIR)
-	@tmp="$(INSTALL_DIR)/.$(BINARY).install.$$$$"; \
-		cp $(BUILD_DIR)/$(BINARY) "$$tmp" && \
-		chmod 755 "$$tmp" && \
-		mv -f "$$tmp" $(INSTALL_DIR)/$(BINARY)
+	@$(INSTALL_HELPER) "$(BUILD_DIR)/$(BINARY)" "$(INSTALL_DIR)/$(BINARY)"
 	@# Nuke any stale go-install binaries that shadow the canonical location
 	@for bad in $(HOME)/go/bin/$(BINARY) $(HOME)/bin/$(BINARY); do \
 		if [ -f "$$bad" ]; then \
@@ -134,9 +133,7 @@ install: check-up-to-date build
 # the new binary on their next natural cycle/handoff.
 safe-install: check-up-to-date check-forward-only build
 	@mkdir -p $(INSTALL_DIR)
-	@# Atomic-ish replace: copy to temp then move (move is atomic on same filesystem)
-	@cp $(BUILD_DIR)/$(BINARY) $(INSTALL_DIR)/$(BINARY).new
-	@mv $(INSTALL_DIR)/$(BINARY).new $(INSTALL_DIR)/$(BINARY)
+	@$(INSTALL_HELPER) "$(BUILD_DIR)/$(BINARY)" "$(INSTALL_DIR)/$(BINARY)"
 	@# Nuke any stale go-install binaries that shadow the canonical location
 	@for bad in $(HOME)/go/bin/$(BINARY) $(HOME)/bin/$(BINARY); do \
 		if [ -f "$$bad" ]; then \
@@ -186,6 +183,9 @@ test: test-makefile
 
 test-makefile:
 	bash scripts/check-install-path_test.sh
+	bash scripts/install-gt-binary_test.sh
+	bash scripts/installed-gt-commit_test.sh
+	bash scripts/install-instructions_test.sh
 	bash -n plugins/stuck-agent-dog/run.sh
 	bash -n plugins/stuck-agent-dog/run_test.sh
 	bash plugins/stuck-agent-dog/run_test.sh

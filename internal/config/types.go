@@ -43,6 +43,11 @@ type TownSettings struct {
 	Type    string `json:"type"`    // "town-settings"
 	Version int    `json:"version"` // schema version
 
+	// HostedPolicy enables the town-wide local-persistence invariant. When
+	// enabled, every persistent role must resolve to a local allowlisted agent;
+	// hosted runtimes are available only through incident-scoped broker leases.
+	HostedPolicy *HostedPolicy `json:"hosted_policy,omitempty"`
+
 	// CLITheme controls CLI output color scheme.
 	// Values: "dark", "light", "auto" (default).
 	// "auto" lets the terminal emulator's background color guide the choice.
@@ -124,6 +129,16 @@ type TownSettings struct {
 	// "main_branch_test", "handler").
 	// Example: ["doctor_dog", "compactor_dog"]
 	DisabledPatrols []string `json:"disabled_patrols,omitempty"`
+}
+
+// HostedPolicy controls the boundary between persistent local automation and
+// ephemeral hosted assistance. It is opt-in so existing Gas Town installations
+// that intentionally run Claude or Codex persistently retain their behavior.
+type HostedPolicy struct {
+	Enabled         bool     `json:"enabled"`
+	LocalAgents     []string `json:"local_agents"`
+	PersistentAgent string   `json:"persistent_agent"`
+	PolicyEpoch     int64    `json:"policy_epoch"`
 }
 
 // NewTownSettings creates a new TownSettings with defaults.
@@ -748,6 +763,10 @@ type RuntimeConfig struct {
 	// Provider selects runtime-specific defaults and integration behavior.
 	// Known values: "claude", "codex", "generic". Default: "claude".
 	Provider string `json:"provider,omitempty"`
+
+	// Hosted marks a runtime as externally metered. In a town with HostedPolicy
+	// enabled, this runtime may only be launched using a broker-issued lease.
+	Hosted bool `json:"hosted,omitempty"`
 
 	// Command is the CLI command to invoke (e.g., "claude", "aider").
 	// Default: "claude"

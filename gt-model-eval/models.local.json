@@ -1,0 +1,36 @@
+{
+  "27b-gguf-q8": {
+    "label": "Qwen3.6 27B Q8 GGUF (llama.cpp)",
+    "model_key": "qwen/qwen3.6-27b",
+    "api_identifier": "gt-eval-qwen36-27b-q8",
+    "artifact_globs": [
+      "/Users/jarredm/.lmstudio/models/lmstudio-community/Qwen3.6-27B-GGUF/Qwen3.6-27B-Q8_0.gguf",
+      "/Users/jarredm/.lmstudio/models/lmstudio-community/Qwen3.6-27B-GGUF/mmproj-Qwen3.6-27B-BF16.gguf"
+    ],
+    "expected": {
+      "modelKey": "qwen/qwen3.6-27b",
+      "format": "gguf",
+      "architecture": "qwen35",
+      "quantization": "Q8_0",
+      "selectedVariant": "qwen/qwen3.6-27b@q8_0"
+    }
+  },
+  "35b-a3b-mlx8": {
+    "label": "Qwen3.6 35B-A3B 8-bit MLX",
+    "model_key": "qwen/qwen3.6-35b-a3b",
+    "api_identifier": "gt-eval-qwen36-35b-a3b-mlx8",
+    "artifact_globs": [
+      "/Users/jarredm/.lmstudio/models/lmstudio-community/Qwen3.6-35B-A3B-MLX-8bit/*.safetensors",
+      "/Users/jarredm/.lmstudio/models/lmstudio-community/Qwen3.6-35B-A3B-MLX-8bit/config.json",
+      "/Users/jarredm/.lmstudio/models/lmstudio-community/Qwen3.6-35B-A3B-MLX-8bit/model.safetensors.index.json"
+    ],
+    "expected": {
+      "modelKey": "qwen/qwen3.6-35b-a3b",
+      "format": "safetensors",
+      "architecture": "qwen3_5_moe",
+      "quantization": "8bit",
+      "selectedVariant": "qwen/qwen3.6-35b-a3b@8bit",
+      "residentContextLength": 262144
+    }
+  }
+}

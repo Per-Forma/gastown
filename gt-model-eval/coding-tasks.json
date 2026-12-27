@@ -1,0 +1,72 @@
+{
+  "route-precedence": {
+    "label": "Correct /healthz route precedence",
+    "size": "small",
+    "source_repo": "/Users/jarredm/src/poc-shortener",
+    "base_revision": "223eb01^",
+    "target_revision": "223eb01",
+    "prompt": "Fix the route registration bug in this FastAPI service. The literal GET /healthz route must be registered before the catch-all GET /{code} router so the catch-all cannot shadow it. Keep the task tightly scoped: do not implement the health handler's separate 501 stub and do not edit tests. Inspect the repository, make the change, and run relevant validation.",
+    "allowed_change_globs": ["app/main.py"],
+    "visible_validation": ["/Users/jarredm/src/poc-shortener/.venv/bin/pytest -q"],
+    "hidden_kind": "route-precedence"
+  },
+  "label-normalization": {
+    "label": "Implement deterministic label normalization",
+    "size": "small",
+    "source_repo": "/Users/jarredm/gt-setup/poc-canary",
+    "base_revision": "dc630b4^",
+    "target_revision": "dc630b4",
+    "prompt": "Add normalize_label(value: str) to canary.py. It must trim surrounding whitespace, lowercase text, replace each run of non-ASCII-alphanumeric characters with one hyphen, strip edge hyphens, preserve digits, and raise ValueError when the normalized result is empty. Do not edit tests. Run the relevant tests before finishing.",
+    "allowed_change_globs": ["canary.py"],
+    "visible_validation": ["python3 -m unittest discover -s tests -v"],
+    "hidden_kind": "commit-test-patch",
+    "test_glob": "tests/**"
+  },
+  "shorten-endpoint": {
+    "label": "Implement POST /shorten",
+    "size": "small",
+    "source_repo": "/Users/jarredm/src/poc-shortener",
+    "base_revision": "b160db4^",
+    "target_revision": "b160db4",
+    "prompt": "Implement POST /shorten according to the repository contract. Accept a JSON body containing url, use the shared store singleton, return status 201 with code and a short_url constructed from the incoming request base URL, and rely on FastAPI/Pydantic validation so a missing url returns 422. Do not edit tests. Run the relevant tests before finishing.",
+    "allowed_change_globs": ["app/routes/shorten.py"],
+    "visible_validation": ["/Users/jarredm/src/poc-shortener/.venv/bin/pytest -q"],
+    "hidden_kind": "shorten-endpoint"
+  },
+  "preserve-hooked-worktree": {
+    "label": "Preserve actionable hooked worktrees",
+    "size": "medium",
+    "source_repo": "/Users/jarredm/src/gastown",
+    "base_revision": "ce65c2dd^",
+    "target_revision": "ce65c2dd",
+    "prompt": "Correct zombie recovery when a stopped polecat's branch is already merged. An idle merged polecat with no actionable hook may be archived, but a polecat that still has an actionable hook must be preserved rather than archived or restarted destructively. Keep existing unmerged recovery behavior intact, add focused tests, and do not alter unrelated behavior.",
+    "allowed_change_globs": ["internal/witness/**"],
+    "visible_validation": ["go test ./internal/witness"],
+    "hidden_kind": "commit-test-patch",
+    "test_glob": "internal/witness/*_test.go"
+  },
+  "description-hook-fallback": {
+    "label": "Recover durable hook metadata from description",
+    "size": "medium",
+    "source_repo": "/Users/jarredm/src/gastown",
+    "base_revision": "b7705c76^",
+    "target_revision": "b7705c76",
+    "prompt": "Make recovery resolve a polecat's durable hook when bd show omits the structured hook_bead field but the agent bead description contains a line such as 'hook_bead: ma-poc.4'. Preserve the structured field as the primary source, use the description only as a fallback, add focused tests, and keep the change scoped to witness recovery.",
+    "allowed_change_globs": ["internal/witness/**"],
+    "visible_validation": ["go test ./internal/witness"],
+    "hidden_kind": "commit-test-patch",
+    "test_glob": "internal/witness/*_test.go"
+  },
+  "global-store-outage": {
+    "label": "Defer recovery during a global store outage",
+    "size": "medium",
+    "source_repo": "/Users/jarredm/src/gastown",
+    "base_revision": "aa7ce7a3^",
+    "target_revision": "aa7ce7a3",
+    "prompt": "Harden active-work recovery for a global beads storage outage. When no beads stores are available, inventory must be marked unavailable and recovery deferred without creating empty recovery state. Log the deferred transition once, then log resumption once when a store becomes available. Preserve normal per-rig inventory behavior, add focused tests, and avoid unrelated changes.",
+    "allowed_change_globs": ["internal/daemon/**"],
+    "visible_validation": ["go test ./internal/daemon"],
+    "hidden_kind": "commit-test-patch",
+    "test_glob": "internal/daemon/*_test.go"
+  }
+}

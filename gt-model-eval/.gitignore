@@ -10,3 +10,8 @@ results*.csv
 
 # Node
 node_modules/
+
+# Disposable coding replay workspaces and local Python caches
+workspaces/
+__pycache__/
+*.pyc

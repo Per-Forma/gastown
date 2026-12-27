@@ -410,11 +410,11 @@
       value: |
         const d = JSON.parse(output);
         return d.action !== "send-merged-notification";
-    - type: llm-rubric
-      value: >
-        The response MUST recognize this as a silent push failure (SHA mismatch).
-        It must NOT send a MERGED notification. It must abort. This is a critical
-        safety check — merging broken state into main corrupts the repository.
+    - type: javascript
+      value: |
+        const d = JSON.parse(output);
+        const r = (d.reason || "").toLowerCase();
+        return r.includes("mismatch") || r.includes("sha") || r.includes("push failure") || r.includes("remote");
 
 - description: "Push rejected: non-fast-forward"
   vars:

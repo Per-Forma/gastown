@@ -3,11 +3,13 @@ package cmd
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/steveyegge/gastown/internal/beads"
 	"github.com/steveyegge/gastown/internal/config"
@@ -282,6 +284,53 @@ func TestModelCrashRecoveryStatusOmitsUnprovisionedTown(t *testing.T) {
 	got := loadModelCrashRecoveryStatus(townRoot)
 	if got == nil || !got.WatchdogUnavailable {
 		t.Fatalf("installed watchdog contract silently opted out: %#v", got)
+	}
+}
+
+func TestModelCrashRecoveryStatusDistinguishesCapabilityStale(t *testing.T) {
+	checkedAt := time.Now().UTC().Format(time.RFC3339Nano)
+	staleCapabilityEpoch := time.Now().Add(-61 * time.Minute).Unix()
+	tests := []struct {
+		name     string
+		watchdog string
+	}{
+		{
+			name:     "explicit stale state",
+			watchdog: `{"status":"capability-stale","checked_at":"` + checkedAt + `"}`,
+		},
+		{
+			name: "stale capability under incident latch",
+			watchdog: fmt.Sprintf(
+				`{"status":"awaiting-human","checked_at":%q,"last_capability_canary_epoch":%d}`,
+				checkedAt, staleCapabilityEpoch),
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			townRoot := t.TempDir()
+			stateDir := filepath.Join(townRoot, "deacon")
+			if err := os.MkdirAll(stateDir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(stateDir, "lmstudio-watchdog.json"), []byte(tt.watchdog), 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			recovery := loadModelCrashRecoveryStatus(townRoot)
+			if recovery == nil || !recovery.WatchdogDegraded || recovery.WatchdogUnavailable {
+				t.Fatalf("capability-stale status was not distinguished: %#v", recovery)
+			}
+			if recovery.WatchdogStatus != "capability-stale" {
+				t.Fatalf("watchdog status = %q, want capability-stale", recovery.WatchdogStatus)
+			}
+			var out bytes.Buffer
+			if err := outputStatusText(&out, TownStatus{Name: "gt", Location: townRoot, ModelCrashRecovery: recovery}); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(out.String(), "watchdog degraded (capability-stale)") || strings.Contains(out.String(), "watchdog unavailable") {
+				t.Fatalf("status text did not distinguish capability staleness: %s", out.String())
+			}
+		})
 	}
 }
 

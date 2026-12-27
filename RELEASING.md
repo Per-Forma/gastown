@@ -44,7 +44,7 @@ git push origin vX.Y.Z
 5. Rebuild locally:
 
 ```bash
-make install        # builds, codesigns, installs to ~/.local/bin
+make install        # builds, verifies the linker signature, installs atomically
 gt daemon stop && gt daemon start
 ```
 

@@ -33,6 +33,16 @@ func (c *ModelCrashRecoveryCheck) Run(ctx *CheckContext) *CheckResult {
 		}
 	}
 	if err := daemon.ValidateModelCrashWatchdog(ctx.TownRoot, time.Now()); err != nil {
+		if watchdogStatus, statusErr := daemon.ReadModelCrashWatchdogStatus(ctx.TownRoot); statusErr == nil && watchdogStatus == "capability-stale" {
+			return &CheckResult{
+				Name:     c.Name(),
+				Status:   StatusWarning,
+				Message:  "Model-crash recovery is fail-closed because capability verification is degraded",
+				Details:  []string{fmt.Sprintf("watchdog status: %s", watchdogStatus), err.Error()},
+				FixHint:  "Allow an uncontended capability probe to complete; automatic recovery remains disabled until the watchdog is fresh and healthy",
+				Category: CategoryInfrastructure,
+			}
+		}
 		return &CheckResult{
 			Name:     c.Name(),
 			Status:   StatusError,

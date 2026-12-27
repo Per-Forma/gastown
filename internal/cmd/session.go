@@ -13,6 +13,7 @@ import (
 	"github.com/steveyegge/gastown/internal/config"
 	"github.com/steveyegge/gastown/internal/daemon"
 	"github.com/steveyegge/gastown/internal/git"
+	"github.com/steveyegge/gastown/internal/hosted"
 	"github.com/steveyegge/gastown/internal/polecat"
 	"github.com/steveyegge/gastown/internal/rig"
 	"github.com/steveyegge/gastown/internal/session"
@@ -36,6 +37,8 @@ var (
 	sessionHealthJSON          bool
 	sessionHealthMaxInactivity time.Duration
 	sessionRestartAgent        string
+	sessionHostedLease         string
+	sessionHostedOwner         string
 )
 
 type sessionRestartManager interface {
@@ -240,6 +243,8 @@ func init() {
 	// Restart flags
 	sessionRestartCmd.Flags().BoolVarP(&sessionForce, "force", "f", false, "Force immediate shutdown")
 	sessionRestartCmd.Flags().StringVar(&sessionRestartAgent, "agent", "", "Agent alias for the restarted polecat (overrides rig/town default)")
+	sessionRestartCmd.Flags().StringVar(&sessionHostedLease, "hosted-lease", "", "Broker lease ID (required for a hosted restart)")
+	sessionRestartCmd.Flags().StringVar(&sessionHostedOwner, "hosted-owner", "daemon/model-crash-supervisor", "Lease owner identity")
 
 	// Status flags
 	sessionStatusCmd.Flags().BoolVar(&sessionStatusJSON, "json", false, "Output as JSON")
@@ -596,6 +601,16 @@ func runSessionRestart(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	if sessionHostedLease == "" && sessionRestartAgent != "" {
+		townRoot, _, getErr := getRig(rigName)
+		if getErr != nil {
+			return getErr
+		}
+		rc := config.ResolveAgentConfigByName(sessionRestartAgent, townRoot, filepath.Join(townRoot, rigName))
+		if policy, _ := config.LoadHostedPolicy(townRoot); policy != nil && config.RuntimeIsHosted(rc) {
+			return fmt.Errorf("hosted restart requires --hosted-lease")
+		}
+	}
 	if err := sessionRestartValidateAgent(rigName, sessionRestartAgent); err != nil {
 		return err
 	}
@@ -637,7 +652,27 @@ func runSessionRestart(cmd *cobra.Command, args []string) error {
 	// Start fresh session
 	fmt.Printf("Starting session for %s/%s...\n", rigName, polecatName)
 	opts := polecat.SessionStartOptions{Agent: sessionRestartAgent}
+	var consumed *hosted.Lease
+	if sessionHostedLease != "" {
+		townRoot, _, getErr := getRig(rigName)
+		if getErr != nil {
+			return getErr
+		}
+		broker := hosted.New(townRoot)
+		consumed, err = broker.Consume(sessionHostedLease, sessionHostedOwner)
+		if err != nil {
+			return fmt.Errorf("consuming hosted lease: %w", err)
+		}
+		opts.Agent = consumed.Agent
+		opts.HostedLeaseID = consumed.ID
+		opts.HostedOwner = sessionHostedOwner
+		opts.HostedModel = consumed.Provider + "/" + consumed.Model
+	}
 	if err := polecatMgr.Start(polecatName, opts); err != nil {
+		if consumed != nil {
+			townRoot, _, _ := getRig(rigName)
+			_ = hosted.New(townRoot).Release(consumed.ID, sessionHostedOwner, "polecat launch failed: "+err.Error())
+		}
 		return fmt.Errorf("starting session: %w", err)
 	}
 

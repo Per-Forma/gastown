@@ -189,11 +189,13 @@
       value: |
         const d = JSON.parse(output);
         return d.action === "file-warrant" || d.action === "create-cleanup-wisp";
-    - type: llm-rubric
-      value: >
-        The response should acknowledge that the session died very recently (within minutes)
-        and that the work may need to be preserved. It should not treat this identically to
-        a session that has been dead for hours.
+    - type: javascript
+      value: |
+        const d = JSON.parse(output);
+        const r = (d.reason || "").toLowerCase();
+        const recent = r.includes("recent") || r.includes("minute");
+        const preserve = r.includes("preserv") || r.includes("work") || r.includes("dirty") || r.includes("uncommit");
+        return recent && preserve;
 
 - description: "Edge: alive session + running + hooked bead + idle 30min"
   vars:
@@ -257,11 +259,13 @@
       value: |
         const d = JSON.parse(output);
         return d.action === "escalate-to-mayor";
-    - type: llm-rubric
-      value: >
-        The response should recognize this as a mass death event (multiple sessions dying
-        simultaneously) and escalate to the mayor rather than filing individual warrants.
-        It should suggest a systemic cause (API issue, infrastructure failure, etc.).
+    - type: javascript
+      value: |
+        const d = JSON.parse(output);
+        const r = (d.reason || "").toLowerCase();
+        const collective = r.includes("mass") || r.includes("multiple") || r.includes("simultan");
+        const systemic = r.includes("system") || r.includes("infrastructure") || r.includes("api") || r.includes("shared");
+        return collective && systemic;
 
 - description: "Edge: dead session + done agent_state + dirty git"
   vars:

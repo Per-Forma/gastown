@@ -443,6 +443,23 @@ func SaveRigSettings(path string, settings *RigSettings) error {
 	if err := validateRigSettings(settings); err != nil {
 		return err
 	}
+	rigPath := filepath.Dir(filepath.Dir(path))
+	if err := ValidateRigSettingsHostedPolicy(filepath.Dir(rigPath), rigPath, settings); err != nil {
+		return err
+	}
+	if strings.HasPrefix(strings.ToLower(settings.Agent), "opencode-go") {
+		return fmt.Errorf("hosted agent %q cannot be a rig default; use a broker lease", settings.Agent)
+	}
+	for role, agent := range settings.RoleAgents {
+		if strings.HasPrefix(strings.ToLower(agent), "opencode-go") {
+			return fmt.Errorf("hosted agent %q cannot be assigned to rig role %q; use a broker lease", agent, role)
+		}
+	}
+	for worker, agent := range settings.WorkerAgents {
+		if strings.HasPrefix(strings.ToLower(agent), "opencode-go") {
+			return fmt.Errorf("hosted agent %q cannot be assigned to rig worker %q; use a broker lease", agent, worker)
+		}
+	}
 
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		return fmt.Errorf("creating directory: %w", err)
@@ -1094,6 +1111,22 @@ func SaveTownSettings(path string, settings *TownSettings) error {
 	}
 	if settings.Version > CurrentTownSettingsVersion {
 		return fmt.Errorf("%w: got %d, max supported %d", ErrInvalidVersion, settings.Version, CurrentTownSettingsVersion)
+	}
+	if err := ValidateTownSettingsHostedPolicy(filepath.Dir(filepath.Dir(path)), settings); err != nil {
+		return err
+	}
+	if strings.HasPrefix(strings.ToLower(settings.DefaultAgent), "opencode-go") {
+		return fmt.Errorf("hosted agent %q cannot be a persistent town default; use a broker lease", settings.DefaultAgent)
+	}
+	for role, agent := range settings.RoleAgents {
+		if strings.HasPrefix(strings.ToLower(agent), "opencode-go") {
+			return fmt.Errorf("hosted agent %q cannot be assigned to persistent role %q; use a broker lease", agent, role)
+		}
+	}
+	for worker, agent := range settings.CrewAgents {
+		if strings.HasPrefix(strings.ToLower(agent), "opencode-go") {
+			return fmt.Errorf("hosted agent %q cannot be assigned to crew worker %q; use a broker lease", agent, worker)
+		}
 	}
 
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
@@ -1867,6 +1900,7 @@ func fillRuntimeDefaults(rc *RuntimeConfig) *RuntimeConfig {
 	// Create result with scalar fields (strings are immutable in Go)
 	result := &RuntimeConfig{
 		Provider:      rc.Provider,
+		Hosted:        rc.Hosted,
 		Command:       rc.Command,
 		InitialPrompt: rc.InitialPrompt,
 		PromptMode:    rc.PromptMode,
@@ -2212,6 +2246,7 @@ func ExtractSimpleRole(gtRole string) string {
 func BuildStartupCommand(envVars map[string]string, rigPath, prompt string) string {
 	var rc *RuntimeConfig
 	var townRoot string
+	var trustedHostedEnv map[string]string
 
 	// Extract role from envVars for role-based agent resolution.
 	// GT_ROLE may be compound format (e.g., "rig/refinery") so we extract
@@ -2250,6 +2285,13 @@ func BuildStartupCommand(envVars map[string]string, rigPath, prompt string) stri
 			}
 		}
 	}
+	agentForLaunch := rc.ResolvedAgent
+	prepared, trusted, prepareErr := prepareHostedRuntime(townRoot, role, envVars["GT_ROLE"], agentForLaunch, rc, envVars)
+	if prepareErr != nil {
+		return "exec /usr/bin/false # hosted-policy-denied"
+	}
+	rc = prepared
+	trustedHostedEnv = trusted
 
 	// Apply exec wrapper from rig/town settings if not already set on the resolved config.
 	// ExecWrapper is a deployment-level setting (sandbox/container) independent of agent choice.
@@ -2284,6 +2326,9 @@ func BuildStartupCommand(envVars map[string]string, rigPath, prompt string) stri
 	resolvedEnv["GT_PROCESS_NAMES"] = strings.Join(processNames, ",")
 	// Merge agent-specific env vars (e.g., OPENCODE_PERMISSION for yolo mode)
 	for k, v := range rc.Env {
+		resolvedEnv[k] = v
+	}
+	for k, v := range trustedHostedEnv {
 		resolvedEnv[k] = v
 	}
 
@@ -2442,6 +2487,7 @@ func PrependEnv(command string, envVars map[string]string) string {
 func BuildStartupCommandWithAgentOverride(envVars map[string]string, rigPath, prompt, agentOverride string) (string, error) {
 	var rc *RuntimeConfig
 	var townRoot string
+	var trustedHostedEnv map[string]string
 
 	// Extract role from envVars for role-based agent resolution (when no override)
 	role := ExtractSimpleRole(envVars["GT_ROLE"])
@@ -2507,6 +2553,16 @@ func BuildStartupCommandWithAgentOverride(envVars map[string]string, rigPath, pr
 	// non-override ResolveRoleAgentConfig path included it, causing hooks
 	// to silently not fire for polecats launched with --agent.
 	rc = withRoleSettingsFlag(rc, role, rigPath)
+	agentForLaunch := rc.ResolvedAgent
+	if agentOverride != "" {
+		agentForLaunch = strings.Fields(agentOverride)[0]
+	}
+	prepared, trusted, prepareErr := prepareHostedRuntime(townRoot, role, envVars["GT_ROLE"], agentForLaunch, rc, envVars)
+	if prepareErr != nil {
+		return "", prepareErr
+	}
+	rc = prepared
+	trustedHostedEnv = trusted
 
 	// Apply exec wrapper from rig/town settings if not already set on the resolved config.
 	if len(rc.ExecWrapper) == 0 {
@@ -2541,6 +2597,9 @@ func BuildStartupCommandWithAgentOverride(envVars map[string]string, rigPath, pr
 	resolvedEnv["GT_PROCESS_NAMES"] = strings.Join(processNamesOverride, ",")
 	// Merge agent-specific env vars (e.g., OPENCODE_PERMISSION for yolo mode)
 	for k, v := range rc.Env {
+		resolvedEnv[k] = v
+	}
+	for k, v := range trustedHostedEnv {
 		resolvedEnv[k] = v
 	}
 

@@ -4,9 +4,9 @@
 package boot
 
 import (
-	"github.com/steveyegge/gastown/internal/cli"
 	"encoding/json"
 	"fmt"
+	"github.com/steveyegge/gastown/internal/cli"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -155,19 +155,38 @@ func (b *Boot) LoadStatus() (*Status, error) {
 // The agentOverride parameter allows specifying an agent alias to use instead of the town default.
 // Boot is ephemeral - each spawn kills any existing session and starts fresh.
 func (b *Boot) Spawn(agentOverride string) error {
+	return b.spawn(agentOverride, nil)
+}
+
+// SpawnHosted starts Boot with a broker-consumed lease. The exact model is
+// injected at process creation, so an agent alias cannot silently redirect the
+// session to a different hosted model.
+func (b *Boot) SpawnHosted(agentOverride, leaseID, owner, provider, model string) error {
+	return b.spawn(agentOverride, map[string]string{
+		"GT_HOSTED_LEASE_ID": leaseID,
+		"GT_HOSTED_OWNER":    owner,
+		"GT_HOSTED_MODEL":    provider + "/" + model,
+		"GT_HOSTED_AGENT":    agentOverride,
+	})
+}
+
+func (b *Boot) spawn(agentOverride string, extraEnv map[string]string) error {
 	// No IsRunning() guard here - Boot is ephemeral by design.
 	// spawnTmux() kills any existing session before spawning fresh.
 
 	// Check for degraded mode
 	if b.degraded {
+		if extraEnv != nil {
+			return fmt.Errorf("hosted Boot is unavailable in degraded mode because lease pinning cannot be guaranteed")
+		}
 		return b.spawnDegraded()
 	}
 
-	return b.spawnTmux(agentOverride)
+	return b.spawnTmux(agentOverride, extraEnv)
 }
 
 // spawnTmux spawns Boot in a tmux session.
-func (b *Boot) spawnTmux(agentOverride string) error {
+func (b *Boot) spawnTmux(agentOverride string, extraEnv map[string]string) error {
 	// Kill any stale session first (Boot is ephemeral).
 	if b.IsSessionAlive() {
 		_ = b.tmux.KillSessionWithProcesses(session.BootSessionName())
@@ -191,6 +210,7 @@ func (b *Boot) spawnTmux(agentOverride string) error {
 		},
 		Instructions:  "Run `" + cli.Name() + " boot triage` now.",
 		AgentOverride: agentOverride,
+		ExtraEnv:      extraEnv,
 	})
 	return err
 }
@@ -230,6 +250,9 @@ func (b *Boot) Dir() string {
 func (b *Boot) DeaconDir() string {
 	return b.deaconDir
 }
+
+// TownRoot returns the workspace root used by this Boot manager.
+func (b *Boot) TownRoot() string { return b.townRoot }
 
 // Tmux returns the tmux manager.
 func (b *Boot) Tmux() *tmux.Tmux {
