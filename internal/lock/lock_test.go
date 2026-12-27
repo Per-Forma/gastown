@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -468,27 +469,106 @@ func TestGetActiveTmuxSessions(t *testing.T) {
 	origExecCommand := execCommand
 	defer func() { execCommand = origExecCommand }()
 
-	// Mock tmux output
+	// session1 has two panes, so session2's pane number (%2) differs from its
+	// session number ($1).
+	var capturedArgs []string
 	execCommand = func(name string, args ...string) interface{ Output() ([]byte, error) } {
-		return &mockCmd{output: []byte("session1:$1\nsession2:$2\n")}
+		capturedArgs = args
+		return &mockCmd{output: []byte("%0:$0:session1\n%1:$0:session1\n%2:$1:session2\n")}
 	}
 
-	sessions := getActiveTmuxSessions()
+	got := make(map[string]bool)
+	for _, s := range getActiveTmuxSessions() {
+		got[s] = true
+	}
 
-	// Should contain session names and IDs
-	expected := map[string]bool{
+	want := map[string]bool{
 		"session1": true,
 		"session2": true,
+		"$0":       true,
 		"$1":       true,
-		"$2":       true,
+		"%0":       true,
 		"%1":       true,
 		"%2":       true,
 	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("getActiveTmuxSessions() = %v, want %v", got, want)
+	}
 
-	for _, s := range sessions {
-		if !expected[s] {
-			t.Errorf("Unexpected session: %s", s)
+	wantTail := []string{"list-panes", "-a", "-F", "#{pane_id}:#{session_id}:#{session_name}"}
+	if len(capturedArgs) < len(wantTail) || !reflect.DeepEqual(capturedArgs[len(capturedArgs)-len(wantTail):], wantTail) {
+		t.Errorf("tmux args = %v, want them to end with %v", capturedArgs, wantTail)
+	}
+}
+
+func TestLockInfo_IsStaleIn(t *testing.T) {
+	const deadPID = 999999999
+	active := map[string]bool{"%8": true, "gt-nitro": true}
+
+	tests := []struct {
+		name      string
+		pid       int
+		sessionID string
+		active    map[string]bool
+		want      bool
+	}{
+		{"dead pid, live pane", deadPID, "%8", active, false},
+		{"dead pid, live session name", deadPID, "gt-nitro", active, false},
+		{"dead pid, unknown session", deadPID, "%99", active, true},
+		{"dead pid, no session recorded", deadPID, "", active, true},
+		{"dead pid, no tmux", deadPID, "%8", nil, true},
+		{"live pid, unknown session", os.Getpid(), "%99", active, false},
+		{"live pid, no session recorded", os.Getpid(), "", active, false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			info := &LockInfo{PID: tt.pid, SessionID: tt.sessionID}
+			if got := info.IsStaleIn(tt.active); got != tt.want {
+				t.Errorf("IsStaleIn() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestCleanStaleLocks_KeepsLockWithLivePane(t *testing.T) {
+	origExecCommand := execCommand
+	defer func() { execCommand = origExecCommand }()
+
+	// Pane %2 belongs to session $1. Pane %5 does not exist.
+	execCommand = func(name string, args ...string) interface{ Output() ([]byte, error) } {
+		return &mockCmd{output: []byte("%0:$0:one\n%1:$0:one\n%2:$1:two\n")}
+	}
+
+	tmpDir := t.TempDir()
+	lockPaths := make(map[string]string)
+	for worker, sessionID := range map[string]string{"live": "%2", "dead": "%5"} {
+		runtimeDir := filepath.Join(tmpDir, worker, ".runtime")
+		if err := os.MkdirAll(runtimeDir, 0755); err != nil {
+			t.Fatal(err)
 		}
+		data, err := json.Marshal(LockInfo{PID: 999999999, AcquiredAt: time.Now(), SessionID: sessionID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		lockPaths[worker] = filepath.Join(runtimeDir, "agent.lock")
+		if err := os.WriteFile(lockPaths[worker], data, 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	cleaned, err := CleanStaleLocks(tmpDir)
+	if err != nil {
+		t.Fatalf("CleanStaleLocks() error = %v", err)
+	}
+	if cleaned != 1 {
+		t.Errorf("CleanStaleLocks() cleaned %d, want 1", cleaned)
+	}
+	if _, err := os.Stat(lockPaths["live"]); err != nil {
+		t.Errorf("lock with a live pane was removed: %v", err)
+	}
+	if _, err := os.Stat(lockPaths["dead"]); !os.IsNotExist(err) {
+		t.Errorf("lock with a dead pane still exists (stat err = %v)", err)
 	}
 }
 
