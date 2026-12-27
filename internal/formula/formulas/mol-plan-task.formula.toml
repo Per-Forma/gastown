@@ -1,0 +1,101 @@
+description = """
+Code one task from an approved plan, test first.
+
+The bead is your complete instruction set. Follow it literally. You do not merge,
+push, or rebase. A reviewer checks your work and runs the verify commands again."""
+formula = "mol-plan-task"
+version = 1
+
+[[steps]]
+id = "load"
+title = "Read the task"
+description = """
+```bash
+gt prime
+bd show {{issue}}
+git status
+git log --oneline -3
+```
+Read the whole bead. If your args say a previous attempt was rejected, those
+problems are your first priority.
+
+Check each non-goal. If the task cannot be done without crossing one, or if a file
+or function it names does not exist, stop and report it instead of improvising:
+```bash
+bd update {{issue}} --append-notes "PLAN PROBLEM: <what the plan says and what is really there>"
+gt done --status ESCALATED
+```
+
+You are already on a fresh branch from `{{base_branch}}`, which holds the accepted
+tasks yours depends on. Stay on it. `{{base_branch}}` is a local branch: do not
+fetch it, and do not rebase onto origin."""
+
+[[steps]]
+id = "red"
+title = "Write the failing test"
+needs = ["load"]
+description = """
+Write only the tests from "Tests first". No product code yet.
+
+Run them. They must fail, for the reason the task describes. If they pass, or fail
+because of a typo or missing import in the test itself, fix the test.
+```bash
+git add <test files>
+git commit -m "test: <what is tested> ({{issue}})"
+```
+If the bead says no new test is needed, skip this step."""
+
+[[steps]]
+id = "green"
+title = "Make it pass"
+needs = ["red"]
+description = """
+Write the smallest change that follows the pseudocode and makes the tests pass.
+
+- Change only the files the task lists.
+- When a test fails, fix the product code. Do not edit the test. If you are sure the
+  test is wrong, say why in the commit message.
+- Do not add features, options or cleanups the task does not ask for.
+```bash
+git add <files>
+git commit -m "feat: <what changed> ({{issue}})"
+```"""
+
+[[steps]]
+id = "refactor"
+title = "Tidy up while green"
+needs = ["green"]
+description = """
+Only if something is clearly untidy: improve it without changing behavior, run the
+tests again, and commit. Otherwise move on."""
+
+[[steps]]
+id = "verify"
+title = "Run every verify command"
+needs = ["refactor"]
+description = """
+Run each command under "Verify commands" in the bead, exactly as written. Compare the
+output with the expected output. All must succeed.
+```bash
+git status                                  # must be clean
+git log --oneline {{base_branch}}..HEAD     # must show your commits
+```
+Never claim success without having run the command."""
+
+[[steps]]
+id = "submit"
+title = "Hand over for review"
+needs = ["verify"]
+description = """
+```bash
+gt done
+```
+This pins your commit for review. Do not push, open a pull request, or close the bead."""
+
+[vars]
+[vars.issue]
+description = "The task bead"
+required = true
+[vars.base_branch]
+description = "Local plan branch the task starts from"
+default = "main"

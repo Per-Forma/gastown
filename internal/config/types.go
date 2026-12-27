@@ -139,6 +139,9 @@ type HostedPolicy struct {
 	LocalAgents     []string `json:"local_agents"`
 	PersistentAgent string   `json:"persistent_agent"`
 	PolicyEpoch     int64    `json:"policy_epoch"`
+
+	// ClaudeRoles names the only hosted aliases allowed without a broker lease.
+	ClaudeRoles *ClaudeRoles `json:"claude_roles,omitempty"`
 }
 
 // NewTownSettings creates a new TownSettings with defaults.

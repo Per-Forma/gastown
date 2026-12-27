@@ -14,6 +14,7 @@ import (
 	"github.com/steveyegge/gastown/internal/constants"
 	"github.com/steveyegge/gastown/internal/events"
 	"github.com/steveyegge/gastown/internal/git"
+	"github.com/steveyegge/gastown/internal/planflow"
 	"github.com/steveyegge/gastown/internal/polecat"
 	"github.com/steveyegge/gastown/internal/rig"
 	"github.com/steveyegge/gastown/internal/style"
@@ -211,7 +212,7 @@ func SpawnPolecatForSling(rigName string, opts SlingSpawnOptions) (*SpawnedPolec
 					}
 				}
 			}
-			if baseBranch != "" && !strings.HasPrefix(baseBranch, "origin/") {
+			if baseBranch != "" && !strings.HasPrefix(baseBranch, "origin/") && !planflow.IsLocalBranch(baseBranch) {
 				baseBranch = "origin/" + baseBranch
 			}
 		}
@@ -316,7 +317,7 @@ func SpawnPolecatForSling(rigName string, opts SlingSpawnOptions) (*SpawnedPolec
 				}
 			}
 		}
-		if baseBranch != "" && !strings.HasPrefix(baseBranch, "origin/") {
+		if baseBranch != "" && !strings.HasPrefix(baseBranch, "origin/") && !planflow.IsLocalBranch(baseBranch) {
 			baseBranch = "origin/" + baseBranch
 		}
 	}
@@ -426,6 +427,9 @@ func (s *SpawnedPolecatInfo) StartSession() (string, error) {
 	startOpts := polecat.SessionStartOptions{
 		RuntimeConfigDir: claudeConfigDir,
 		Agent:            s.agent,
+	}
+	if err := planflow.RecordAgent(townRoot, s.RigName+"/"+s.PolecatName, s.agent); err != nil {
+		return "", fmt.Errorf("recording agent: %w", err)
 	}
 	if err := polecatSessMgr.Start(s.PolecatName, startOpts); err != nil {
 		return "", fmt.Errorf("starting session: %w", err)

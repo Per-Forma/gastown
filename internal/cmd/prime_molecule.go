@@ -278,6 +278,31 @@ func extractFormulaVar(formulaVars, key string) string {
 	return ""
 }
 
+// setFormulaVar sets key once. Readers disagree on whether the first or last
+// duplicate wins, so an override must replace the rig default, not follow it.
+func setFormulaVar(vars []string, key, value string) []string {
+	out := make([]string, 0, len(vars)+1)
+	for _, v := range vars {
+		if k, _, ok := strings.Cut(v, "="); !ok || k != key {
+			out = append(out, v)
+		}
+	}
+	return append(out, key+"="+value)
+}
+
+// mergeFormulaVars returns defaults with any overridden keys dropped, then overrides.
+func mergeFormulaVars(defaults, overrides []string) []string {
+	merged := append([]string(nil), defaults...)
+	for _, v := range overrides {
+		if k, value, ok := strings.Cut(v, "="); ok {
+			merged = setFormulaVar(merged, k, value)
+		} else {
+			merged = append(merged, v)
+		}
+	}
+	return merged
+}
+
 // truncateDescription truncates a multi-line description to a single line summary.
 func truncateDescription(desc string, maxLen int) string {
 	// Take just the first line

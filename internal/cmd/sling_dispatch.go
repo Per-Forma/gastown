@@ -3,12 +3,15 @@ package cmd
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/steveyegge/gastown/internal/beads"
 	"github.com/steveyegge/gastown/internal/events"
 	"github.com/steveyegge/gastown/internal/mail"
+	"github.com/steveyegge/gastown/internal/planflow"
 	"github.com/steveyegge/gastown/internal/style"
 )
 
@@ -166,6 +169,21 @@ func executeSling(params SlingParams) (*SlingResult, error) {
 	}
 
 	if params.RigName != "" {
+		decision, gateErr := planflow.Authorize(townRoot, params.RigName, params.BeadID, params.Agent, os.Getenv("GT_HOSTED_LEASE_ID") != "", time.Now())
+		if gateErr != nil {
+			result.ErrMsg = gateErr.Error()
+			return result, gateErr
+		}
+		if decision.Agent != "" {
+			params.Agent = decision.Agent
+		}
+		if decision.Formula != "" {
+			// A formula cooked by the caller is not the one this work needs.
+			params.SkipCook = params.SkipCook && params.FormulaName == decision.Formula
+			params.FormulaName, params.HookRawBead, params.FormulaFailFatal = decision.Formula, false, true
+			params.BaseBranch, params.Merge = decision.BaseBranch, decision.Merge
+			params.ReviewOnly, params.NoConvoy = decision.ReviewOnly, true
+		}
 		if err := verifyBeadExistsInTargetRigDatabase(params.BeadID, params.RigName, townRoot); err != nil {
 			result.ErrMsg = err.Error()
 			return result, err
@@ -310,9 +328,9 @@ func executeSling(params SlingParams) (*SlingResult, error) {
 		// Auto-inject rig command vars as defaults (user --var flags override)
 		rigCmdVars := loadRigCommandVars(townRoot, params.RigName)
 		// Build per-bead vars: rig defaults first, then user vars (higher priority)
-		allVars = append(rigCmdVars, params.Vars...)
+		allVars = mergeFormulaVars(rigCmdVars, params.Vars)
 		if spawnInfo.BaseBranch != "" && spawnInfo.BaseBranch != "main" {
-			allVars = append(allVars, fmt.Sprintf("base_branch=%s", spawnInfo.BaseBranch))
+			allVars = setFormulaVar(allVars, "base_branch", spawnInfo.BaseBranch)
 		}
 
 		// GH#gt-zqvj: Inject prior attempt context when re-dispatching an issue

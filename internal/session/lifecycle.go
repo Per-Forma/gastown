@@ -178,7 +178,7 @@ func StartSession(t *tmux.Tmux, cfg SessionConfig) (_ *StartResult, retErr error
 			if cfg.Command != "" {
 				return nil, errors.New("prebuilt commands cannot launch a hosted runtime; the broker launcher must pin the model")
 			}
-			if cfg.Role != "boot" && cfg.Role != "polecat" {
+			if cfg.Role != "boot" && cfg.Role != "polecat" && !config.UnleasedHostedAllowed(policy, cfg.Role, agentName) {
 				return nil, fmt.Errorf("hosted runtime cannot launch persistent role %s", cfg.Role)
 			}
 		} else if err := config.ValidatePersistentRuntime(cfg.TownRoot, cfg.Role, agentName, runtimeConfig); err != nil {

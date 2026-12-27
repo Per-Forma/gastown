@@ -1,0 +1,62 @@
+description = """
+Review one coded task against its approved plan.
+
+The code was written by a smaller local model. You decide whether it goes into the
+plan branch. You do not fix it yourself."""
+formula = "mol-claude-review"
+version = 1
+review_only = true
+
+[[steps]]
+id = "load"
+title = "Load the task, plan and diff"
+description = """
+```bash
+gt prime
+bd show {{issue}}
+```
+The bead gives the exact commands for the task spec and the diff. Your worktree is
+checked out at the submitted code. Read the spec first, then the diff."""
+
+[[steps]]
+id = "review"
+title = "Check the work"
+needs = ["load"]
+description = """
+- **Plan:** every acceptance criterion is met, no non-goal is crossed, and only the
+  listed files changed.
+- **Tests:** the named tests exist and would fail without the change. The first commit
+  adds tests. No test was weakened, skipped or deleted.
+- **Correctness:** error paths, edge cases, nil and empty inputs, concurrency, and
+  callers of anything whose behavior changed.
+- **Honesty:** no hard-coded results, stubs or swallowed errors that only make tests pass.
+
+Run the verify commands yourself. Reject only for problems that matter; style
+preferences are not a reason."""
+
+[[steps]]
+id = "decide"
+title = "Accept or reject"
+needs = ["review"]
+description = """
+Use the task bead, not this review bead.
+
+Accept. This merges into the plan branch only if the verify commands also pass there:
+```bash
+gt plan review <task-bead> --accept
+```
+Reject. Write notes the coder can follow literally: file, line, what is wrong, and what
+the code must do instead. Give the exact change when it is short:
+```bash
+gt plan review <task-bead> --reject --notes-file <file outside the worktree>
+```
+Then:
+```bash
+gt done
+```
+Do not commit, push, or edit the submitted code."""
+
+[vars]
+[vars.issue]
+description = "The review bead"
+required = true

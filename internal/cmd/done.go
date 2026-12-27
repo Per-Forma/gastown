@@ -17,6 +17,7 @@ import (
 	"github.com/steveyegge/gastown/internal/events"
 	"github.com/steveyegge/gastown/internal/git"
 	"github.com/steveyegge/gastown/internal/mail"
+	"github.com/steveyegge/gastown/internal/planflow"
 	"github.com/steveyegge/gastown/internal/polecat"
 	"github.com/steveyegge/gastown/internal/rig"
 	"github.com/steveyegge/gastown/internal/session"
@@ -945,6 +946,9 @@ func runDone(cmd *cobra.Command, args []string) (retErr error) {
 		defaultBranch = rigCfg.DefaultBranch
 	}
 	baseRef := g.CleanBaseRef("origin", defaultBranch, doneTarget)
+	if planBase := planflow.BaseFor(townRoot, issueID); planBase != "" {
+		baseRef = planBase // plan branches are local and may be ahead of the default branch
+	}
 
 	// For COMPLETED, we need an issue ID and branch must not be the default branch
 	var mrID string
@@ -1879,6 +1883,17 @@ func runDone(cmd *cobra.Command, args []string) (retErr error) {
 	}
 
 notifyWitness:
+	planTaskPinned := false
+	if issueID != "" && planTaskReassigned(townRoot, issueID, sender) {
+		style.PrintWarning("%s now belongs to another worker; ignoring this submission", issueID)
+	} else if exitType == ExitCompleted && issueID != "" {
+		if head, headErr := g.Rev("HEAD"); headErr == nil {
+			planTaskPinned = recordPlanSubmission(townRoot, issueID, head)
+		}
+	} else if issueID != "" {
+		recordPlanProblem(townRoot, issueID, exitType)
+	}
+
 	// Nudge refinery — MR bead is already on main (transaction-based shared main).
 	if shouldNudgeRefinery(exitType, mrID) {
 		nudgeRefinery(rigName, "MERGE_READY received - check inbox for pending work")
@@ -1953,7 +1968,8 @@ notifyWitness:
 		if convoyInfo != nil {
 			mergeStrategy = convoyInfo.MergeStrategy
 		}
-		retirePolecat = shouldRetirePolecatSessionAfterDone(exitType, mergeStrategy, pushFailed, mrFailed)
+		// A pinned plan task is preserved by its own branch, so the session can go.
+		retirePolecat = planTaskPinned || shouldRetirePolecatSessionAfterDone(exitType, mergeStrategy, pushFailed, mrFailed)
 		if retirePolecat {
 			fmt.Printf("%s Polecat session retiring after durable handoff\n", style.Bold.Render("✓"))
 		} else {

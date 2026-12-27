@@ -1691,6 +1691,13 @@ func resolveRoleAgentConfigCore(role, townRoot, rigPath string) *RuntimeConfig {
 		_ = LoadRigAgentRegistry(RigAgentRegistryPath(rigPath))
 	}
 
+	// A usage-limited Claude Mayor resolves to its local fallback everywhere.
+	if fallback := mayorFallbackAgent(role, townRoot, townSettings); fallback != "" {
+		if rc := tryResolveNamedAgent(fallback, "claude_roles.mayor_fallback", townSettings, nil); rc != nil {
+			return rc
+		}
+	}
+
 	// Dogs default to Haiku (cheap infrastructure workers), but respect
 	// explicit non-Claude overrides (e.g., RoleAgents["dog"] = "opencode").
 	if role == "dog" {

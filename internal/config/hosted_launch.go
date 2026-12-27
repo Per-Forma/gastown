@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/steveyegge/gastown/internal/hosted"
 )
@@ -65,6 +66,12 @@ func prepareHostedRuntime(townRoot, role, identity, agent string, rc *RuntimeCon
 			return nil, nil, fmt.Errorf("local runtime %q is not in hosted_policy.local_agents", agent)
 		}
 		return rc, trustedEnv, nil
+	}
+	if callerEnv["GT_HOSTED_LEASE_ID"] == "" && UnleasedHostedAllowed(policy, role, agent) {
+		if err := CheckClaudeLimit(townRoot, time.Now()); err != nil {
+			return nil, nil, err
+		}
+		return fillRuntimeDefaults(rc), trustedEnv, nil
 	}
 	if role != "boot" && role != "polecat" {
 		return nil, nil, fmt.Errorf("hosted runtime %q cannot launch persistent role %q", agent, role)

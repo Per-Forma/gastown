@@ -18,6 +18,7 @@ import (
 	"github.com/steveyegge/gastown/internal/lock"
 	"github.com/steveyegge/gastown/internal/mail"
 	"github.com/steveyegge/gastown/internal/nudge"
+	"github.com/steveyegge/gastown/internal/planflow"
 	"github.com/steveyegge/gastown/internal/style"
 	"github.com/steveyegge/gastown/internal/telemetry"
 	"github.com/steveyegge/gastown/internal/witness"
@@ -746,6 +747,26 @@ func runSling(cmd *cobra.Command, args []string) (retErr error) {
 	if len(args) > 1 {
 		target = args[1]
 	}
+	if gateRig := planGateRig(target); gateRig != "" {
+		decision, gateErr := planflow.Authorize(townRoot, gateRig, beadID, slingAgent, consumedLease != nil, time.Now())
+		if gateErr != nil {
+			return gateErr
+		}
+		if decision.Agent != "" {
+			if _, isRig := IsRigName(target); !isRig {
+				return fmt.Errorf("%s needs a fresh %s worker; sling it to the rig, not %s", beadID, decision.Agent, target)
+			}
+			slingAgent = decision.Agent
+		}
+		if decision.Formula != "" {
+			if formulaName != "" && formulaName != decision.Formula {
+				return fmt.Errorf("%s must use formula %s", beadID, decision.Formula)
+			}
+			slingFormula, slingHookRawBead = decision.Formula, false
+			slingBaseBranch, slingMerge = decision.BaseBranch, decision.Merge
+			slingReviewOnly, slingNoConvoy = decision.ReviewOnly, true
+		}
+	}
 	resolved, err := resolveTarget(target, ResolveTargetOptions{
 		DryRun:       slingDryRun,
 		Force:        force,
@@ -798,7 +819,7 @@ func runSling(cmd *cobra.Command, args []string) (retErr error) {
 
 	// Inject base_branch var for formula instantiation (non-main only; formula default handles main)
 	if newPolecatInfo != nil && newPolecatInfo.BaseBranch != "" && newPolecatInfo.BaseBranch != "main" {
-		slingVars = append(slingVars, fmt.Sprintf("base_branch=%s", newPolecatInfo.BaseBranch))
+		slingVars = setFormulaVar(slingVars, "base_branch", newPolecatInfo.BaseBranch)
 	}
 	// Inject resume_branch var when the polecat was attached to an existing branch
 	// (gh#3602: gt sling --branch / --pr). Lets formulas tell the polecat it is
@@ -987,7 +1008,7 @@ func runSling(cmd *cobra.Command, args []string) (retErr error) {
 		// Auto-inject rig command vars as defaults (user --var flags override)
 		if parts := strings.SplitN(targetAgent, "/", 2); len(parts) >= 1 && parts[0] != "" {
 			rigCmdVars := loadRigCommandVars(townRoot, parts[0])
-			slingVars = append(rigCmdVars, slingVars...)
+			slingVars = mergeFormulaVars(rigCmdVars, slingVars)
 			varsForAttachment = append([]string(nil), slingVars...)
 			formulaVarsForAttachment = strings.Join(slingVars, "\n")
 		}

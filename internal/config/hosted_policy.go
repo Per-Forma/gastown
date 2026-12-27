@@ -88,6 +88,9 @@ func ValidatePersistentRuntime(townRoot, role, agent string, rc *RuntimeConfig) 
 	if policy == nil {
 		return nil
 	}
+	if persistentHostedAllowed(policy, role, agent) {
+		return nil
+	}
 	if RuntimeIsHosted(rc) {
 		return fmt.Errorf("hosted runtime %q cannot be assigned to persistent role %q; request an incident-scoped broker lease", agent, role)
 	}
@@ -116,6 +119,9 @@ func ValidateTownSettingsHostedPolicy(townRoot string, settings *TownSettings) e
 		return nil
 	}
 	policy := settings.HostedPolicy
+	if err := validateClaudeRoles(townRoot, policy); err != nil {
+		return err
+	}
 	validate := func(location, role, agent string) error {
 		if agent == "" {
 			return nil
@@ -123,6 +129,9 @@ func ValidateTownSettingsHostedPolicy(townRoot string, settings *TownSettings) e
 		rc, err := resolvePolicyAgent(townRoot, "", agent)
 		if err != nil {
 			return fmt.Errorf("%s: resolving agent %q: %w", location, agent, err)
+		}
+		if persistentHostedAllowed(policy, role, agent) {
+			return nil
 		}
 		if RuntimeIsHosted(rc) {
 			return fmt.Errorf("%s: hosted agent %q cannot be persistent", location, agent)

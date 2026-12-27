@@ -1,0 +1,129 @@
+description = """
+Write a planman implementation plan that a smaller local model can execute.
+
+You are the planner. You write documents, never product code. A human approves
+your plan, then a much less capable local model codes each task with only that
+task's text in front of it. Anything you leave vague will be guessed wrong.
+
+`gt plan submit` checks your files mechanically and refuses incomplete plans."""
+formula = "mol-claude-plan"
+version = 1
+review_only = true
+
+[[steps]]
+id = "load"
+title = "Load the request and any earlier work"
+description = """
+```bash
+gt prime
+gt hook
+bd show {{issue}}
+```
+The bead names the source bead, the plan directory and any special consideration.
+Read the source bead too. Call the plan directory PLAN_DIR and the source bead SRC.
+
+- If PLAN_DIR already has a plan.md, you are resuming or revising. Read it first.
+- If your args begin with REVISION, change only the named task in tasks.json and
+  the matching part of plan.md. Work out why the coder failed and fix the
+  instructions: split nothing, rename nothing, keep the same task key.
+- If your args contain feedback from the human, address every point.
+
+Your worktree is checked out at the exact code the plan must target. Do not commit."""
+
+[[steps]]
+id = "ground"
+title = "Read the code the plan touches"
+needs = ["load"]
+description = """
+Plan from the code in this worktree, not from old plans, tickets or memory.
+Docs are secondary: where they disagree with the code, the code wins.
+
+- Open every file you intend to change, and its tests.
+- Confirm each function, type, flag and library call exists before naming it.
+- Run the narrowest existing test command for the area, so you know the exact
+  command works here and what success prints.
+- List edge cases and error paths now; each becomes an explicit test later.
+
+If a product decision is truly missing, choose the conservative option and record
+it under "Open questions" in plan.md, so the human sees it when approving."""
+
+[[steps]]
+id = "write"
+title = "Write plan.md and tasks.json"
+needs = ["ground"]
+description = """
+Save both files in PLAN_DIR, and save as you go: your session may be interrupted.
+
+**plan.md** needs these headings: `Context`, `Out of scope`, `Task list`. Add
+`Open questions`, `Risks and rollback` when relevant. It must stand alone, with no
+references to a conversation.
+
+**tasks.json** is an array in execution order:
+```json
+[{
+  "key": "T1",
+  "title": "Reject empty rig names in ParseRig",
+  "needs": [],
+  "files": [{"path": "internal/rig/parse.go", "action": "modify"}],
+  "test_files": ["internal/rig/parse_test.go"],
+  "no_test_reason": "",
+  "verify": ["go test ./internal/rig -run TestParseRig"],
+  "spec": "## Goal\\n..."
+}]
+```
+
+**Every `spec` needs all of these headings**, in markdown:
+
+- `## Goal` - what changes and why, in two or three sentences.
+- `## Non-goals` - assertions the coder checks before starting.
+- `## Validated against` - the file and symbol names you read to confirm this.
+- `## Tests first` - each test: file, test name, input, expected result, and how it
+  must fail before the change. Give the actual test code when it is short.
+- `## Pseudocode` - a fenced block, almost code: real names, every branch, every
+  error and its exact message.
+- `## Steps` - numbered, in order: test, see it fail, implement, see it pass, refactor.
+- `## Acceptance criteria` - checkable statements.
+- `## Verification` - the exact commands and the output that means success.
+
+**Rules for tasks**
+- One deliverable and one verification path each. Aim for one or two source files.
+  Stop splitting when a split would not change what is built or how it is checked.
+- A task sees code from tasks it `needs`, once accepted. State what it can rely on.
+- Repeat shared facts in each spec. The coder does not see the other tasks.
+- `verify` commands run unattended from the repository root in a clean checkout.
+  They must finish within 20 minutes, need no network login, and change nothing
+  outside the checkout. Never use a bare "run the tests".
+- Never plan a push, a release, a deployment, or a change to live town config."""
+
+[[steps]]
+id = "check"
+title = "Read it as the coder would"
+needs = ["write"]
+description = """
+Reread each spec on its own, as a junior engineer with no other context.
+
+- Could they pick a wrong file, name, signature or error message? Spell it out.
+- Does any pseudocode call something you did not confirm exists? Confirm it.
+- Would the test fail before the change, for the right reason?
+- Does any task mix concerns, or assume another task it does not list in `needs`?
+
+Fix what you find."""
+
+[[steps]]
+id = "submit"
+title = "Submit for approval"
+needs = ["check"]
+description = """
+```bash
+gt plan submit SRC
+```
+If it is refused, fix every listed problem and submit again. When it succeeds:
+```bash
+gt done
+```
+Do not approve the plan, start coding, or sling the tasks."""
+
+[vars]
+[vars.issue]
+description = "The planning bead"
+required = true

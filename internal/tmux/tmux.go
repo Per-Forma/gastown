@@ -2014,6 +2014,11 @@ func (t *Tmux) AcceptWorkspaceTrustDialog(session string) error {
 		// Codex trust screens include a leading ">" banner line, so prompt
 		// detection alone would exit too early.
 		if containsWorkspaceTrustDialog(content) {
+			if trustDialogDefaultsToNo(content) {
+				// Enter would quit the agent. Trusting a folder is the
+				// overseer's decision; CheckStartupBlocked reports it.
+				return nil
+			}
 			// Dialog found — accept it (option 1 is pre-selected, just press Enter)
 			if _, err := t.run("send-keys", "-t", session, "Enter"); err != nil {
 				return err
@@ -2043,7 +2048,16 @@ func containsWorkspaceTrustDialog(content string) bool {
 		strings.Contains(content, "Do you trust the contents of this directory?")
 }
 
+var trustDefaultsToNo = regexp.MustCompile(`(?m)^\s*❯\s*(\d+\.\s*)?No, exit`)
+
+func trustDialogDefaultsToNo(content string) bool {
+	return containsWorkspaceTrustDialog(content) && trustDefaultsToNo.MatchString(content)
+}
+
 func containsBlockingStartupDialog(content string) (string, bool) {
+	if trustDialogDefaultsToNo(content) {
+		return "folder is not trusted: run 'claude' once in this rig's worktree and choose 'Yes, I trust this folder'", true
+	}
 	if promptAppearsAfterStartupBlocker(content) {
 		return "", false
 	}

@@ -18,6 +18,7 @@ import (
 	"github.com/steveyegge/gastown/internal/config"
 	"github.com/steveyegge/gastown/internal/constants"
 	"github.com/steveyegge/gastown/internal/git"
+	"github.com/steveyegge/gastown/internal/planflow"
 	"github.com/steveyegge/gastown/internal/rig"
 	"github.com/steveyegge/gastown/internal/runtime"
 	"github.com/steveyegge/gastown/internal/session"
@@ -332,6 +333,10 @@ func (m *SessionManager) Start(polecat string, opts SessionStartOptions) error {
 	if !m.hasPolecat(polecat) {
 		return fmt.Errorf("%w: %s", ErrPolecatNotFound, polecat)
 	}
+	if opts.Agent == "" {
+		// Restarts omit the agent; keep planners and reviewers on Claude.
+		opts.Agent = planflow.RecordedAgent(filepath.Dir(m.rig.Path), m.rig.Name+"/"+polecat)
+	}
 
 	sessionID := m.SessionName(polecat)
 
@@ -402,7 +407,11 @@ func (m *SessionManager) Start(polecat string, opts SessionStartOptions) error {
 		if opts.Command != "" {
 			return fmt.Errorf("prebuilt commands cannot launch a hosted polecat")
 		}
-		if opts.HostedLeaseID == "" || opts.HostedOwner == "" || opts.HostedModel == "" {
+		if opts.HostedLeaseID == "" && config.UnleasedHostedAllowed(policy, "polecat", opts.Agent) {
+			if err := config.CheckClaudeLimit(townRoot, time.Now()); err != nil {
+				return err
+			}
+		} else if opts.HostedLeaseID == "" || opts.HostedOwner == "" || opts.HostedModel == "" {
 			return fmt.Errorf("hosted polecat requires a consumed broker lease, owner, and exact model")
 		}
 	}

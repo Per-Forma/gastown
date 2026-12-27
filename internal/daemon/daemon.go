@@ -24,6 +24,7 @@ import (
 	"github.com/steveyegge/gastown/internal/beads"
 	"github.com/steveyegge/gastown/internal/boot"
 	"github.com/steveyegge/gastown/internal/channelevents"
+	"github.com/steveyegge/gastown/internal/config"
 	agentconfig "github.com/steveyegge/gastown/internal/config"
 	"github.com/steveyegge/gastown/internal/constants"
 	"github.com/steveyegge/gastown/internal/deacon"
@@ -987,6 +988,9 @@ func (d *Daemon) heartbeat(state *State) {
 		// Kill leftover refinery sessions from before patrol was disabled. (hq-2mstj)
 		d.killRefinerySessions()
 	}
+
+	// 5.9. Advance plans and swap the Mayor when Claude is usage-limited.
+	d.runPlanTick()
 
 	// 6. Ensure Mayor is running (restart if dead)
 	d.ensureMayorRunning()
@@ -3340,6 +3344,28 @@ func (d *Daemon) pruneStaleBranches() {
 
 	// Also prune in the town root itself (mayor clone)
 	pruneInDir(d.config.TownRoot, "town-root")
+}
+
+// runPlanTick shells out to `gt plan tick`, which is a no-op unless the town
+// configures hosted_policy.claude_roles.
+func (d *Daemon) runPlanTick() {
+	policy, err := config.LoadHostedPolicy(d.config.TownRoot)
+	if err != nil || policy == nil || policy.ClaudeRoles == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(d.ctx, 5*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "gt", "plan", "tick")
+	setSysProcAttr(cmd)
+	cmd.Dir = d.config.TownRoot
+	cmd.Env = append(beads.BuildMutationRoutingBDEnv(os.Environ(), filepath.Join(d.config.TownRoot, ".beads")), "GT_DAEMON=1")
+	out, err := cmd.CombinedOutput()
+	if text := strings.TrimSpace(string(out)); text != "" {
+		d.logger.Printf("Plan tick: %s", text)
+	}
+	if err != nil {
+		d.logger.Printf("Plan tick failed: %v", err)
+	}
 }
 
 // dispatchQueuedWork shells out to `gt scheduler run` to dispatch scheduled beads.
