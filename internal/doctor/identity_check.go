@@ -5,12 +5,12 @@ import (
 	"strings"
 
 	"github.com/steveyegge/gastown/internal/lock"
-	"github.com/steveyegge/gastown/internal/tmux"
 )
 
 // IdentityCollisionCheck checks for agent identity collisions and stale locks.
 type IdentityCollisionCheck struct {
 	BaseCheck
+	activeSessions func() map[string]bool // lock.ActiveSessions; replaced in tests
 }
 
 // NewIdentityCollisionCheck creates a new identity collision check.
@@ -21,6 +21,7 @@ func NewIdentityCollisionCheck() *IdentityCollisionCheck {
 			CheckDescription: "Check for agent identity collisions and stale locks",
 			CheckCategory:    CategoryInfrastructure,
 		},
+		activeSessions: lock.ActiveSessions,
 	}
 }
 
@@ -47,61 +48,22 @@ func (c *IdentityCollisionCheck) Run(ctx *CheckContext) *CheckResult {
 		}
 	}
 
-	// Get active tmux sessions for cross-reference
-	// Build a set containing both session names AND session IDs
-	// because locks may store either format
-	t := tmux.NewTmux()
-	sessionSet := make(map[string]bool)
-
-	// Get session names
-	sessions, _ := t.ListSessions() // Returns session names
-	for _, s := range sessions {
-		sessionSet[s] = true
-	}
-
-	// Also get session IDs to handle locks that store ID instead of name
-	// Lock files may contain session_id in formats like "%55" or "$55"
-	sessionIDs, _ := t.ListSessionIDs() // Returns map[name]id
-	for _, id := range sessionIDs {
-		sessionSet[id] = true
-		// Also add alternate formats
-		if len(id) > 0 {
-			if id[0] == '$' {
-				sessionSet["%"+id[1:]] = true // $55 -> %55
-			} else if id[0] == '%' {
-				sessionSet["$"+id[1:]] = true // %55 -> $55
-			}
-		}
-	}
+	active := c.activeSessions()
 
 	var staleLocks []string
 	var orphanedLocks []string
 	var healthyLocks int
 
 	for workerDir, info := range locks {
-		// First check if the session exists in tmux - that's the real indicator
-		// of whether the worker is alive. The PID in the lock is the spawning
-		// process, which may have exited even though Claude is still running.
-		sessionExists := info.SessionID != "" && sessionSet[info.SessionID]
-
-		if info.IsStale() {
-			// PID is dead - but is the session still alive?
-			if sessionExists {
-				// Session exists, so the worker is alive despite dead PID.
-				// This is normal - the spawner exits after launching Claude.
-				healthyLocks++
-				continue
-			}
-			// Both PID dead AND session gone = truly stale
+		if info.IsStaleIn(active) {
 			staleLocks = append(staleLocks,
 				fmt.Sprintf("%s (dead PID %d)", workerDir, info.PID))
 			continue
 		}
 
-		// PID is alive - check if session exists
-		if info.SessionID != "" && !sessionSet[info.SessionID] {
-			// Lock has session ID but session doesn't exist
-			// This could be a collision or orphan
+		// Not stale, so a missing session means the PID is alive without it.
+		// This could be a collision or orphan.
+		if info.SessionID != "" && !active[info.SessionID] {
 			orphanedLocks = append(orphanedLocks,
 				fmt.Sprintf("%s (PID %d, missing session %s)", workerDir, info.PID, info.SessionID))
 			continue
