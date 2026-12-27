@@ -4,9 +4,11 @@
 // Lock files are stored at <worker>/.runtime/agent.lock and contain:
 // - PID of the owning process
 // - Timestamp when lock was acquired
-// - Session ID (tmux session name)
+// - Session ID (normally the tmux pane ID, e.g. "%8")
 //
-// Stale locks (where the PID is dead) are automatically cleaned up.
+// The PID is usually the short-lived "gt prime" process that wrote the lock, so a
+// dead PID alone does not mean the agent is gone. Use LockInfo.IsStaleIn with
+// ActiveSessions to decide whether a lock can be reported or removed as stale.
 package lock
 
 import (
@@ -30,15 +32,26 @@ var (
 
 // LockInfo contains information about who holds a lock.
 type LockInfo struct {
-	PID       int       `json:"pid"`
+	PID        int       `json:"pid"`
 	AcquiredAt time.Time `json:"acquired_at"`
-	SessionID string    `json:"session_id,omitempty"`
-	Hostname  string    `json:"hostname,omitempty"`
+	SessionID  string    `json:"session_id,omitempty"`
+	Hostname   string    `json:"hostname,omitempty"`
 }
 
-// IsStale checks if the lock is stale (owning process is dead).
+// IsStale checks only whether the owning process is dead. The agent can still be
+// running in tmux; use IsStaleIn to report or clean up locks.
 func (l *LockInfo) IsStale() bool {
 	return !processExists(l.PID)
+}
+
+// IsStaleIn reports whether the lock's agent is gone, given the identifiers from
+// ActiveSessions. A lock whose session is active is never stale. The PID decides
+// only when the session is absent from the lock or not active.
+func (l *LockInfo) IsStaleIn(active map[string]bool) bool {
+	if l.SessionID != "" && active[l.SessionID] {
+		return false
+	}
+	return l.IsStale()
 }
 
 // Lock represents an agent identity lock for a worker directory.
@@ -267,22 +280,11 @@ func CleanStaleLocks(root string) (int, error) {
 		return 0, err
 	}
 
-	// Get active tmux sessions to verify locks
-	activeSessions := getActiveTmuxSessions()
-	sessionSet := make(map[string]bool)
-	for _, s := range activeSessions {
-		sessionSet[s] = true
-	}
+	active := ActiveSessions()
 
 	cleaned := 0
 	for workerDir, info := range locks {
-		if info.IsStale() {
-			// PID is dead, but check if session still exists
-			if info.SessionID != "" && sessionSet[info.SessionID] {
-				// Session exists - worker is alive, don't clean
-				continue
-			}
-			// Both PID dead AND no session = truly stale
+		if info.IsStaleIn(active) {
 			lock := New(workerDir)
 			if err := lock.Release(); err == nil {
 				cleaned++
@@ -293,12 +295,24 @@ func CleanStaleLocks(root string) (int, error) {
 	return cleaned, nil
 }
 
-// getActiveTmuxSessions returns a list of active tmux session identifiers.
-// Returns both session names (gt-foo-bar) and session IDs in various formats
-// (%N, $N) to handle different lock file formats.
+// ActiveSessions returns every identifier a live tmux session can appear under
+// in a lock file: session name (gt-nitro), session ID ($8) and the ID of each of
+// its panes (%8). It is empty when tmux is not running or cannot be queried.
+func ActiveSessions() map[string]bool {
+	active := make(map[string]bool)
+	for _, id := range getActiveTmuxSessions() {
+		active[id] = true
+	}
+	return active
+}
+
+// getActiveTmuxSessions returns the names, session IDs ($N) and pane IDs (%N) of
+// all active tmux sessions. The list can contain duplicates.
+//
+// Pane IDs must be queried, not derived from session IDs: tmux numbers panes and
+// sessions separately, so session $1 can own pane %2. Locks normally hold a pane
+// ID, because gt prime records $TMUX_PANE.
 func getActiveTmuxSessions() []string {
-	// Get both session name and ID to handle different lock formats
-	// Format: "session_name:session_id" e.g., "gt-beads-crew-dave:$55"
 	// Use the town's tmux socket so we query the correct server.
 	// Without -L, bare "tmux" queries the "default" socket, which misses
 	// all sessions on the per-town socket (e.g., "gt-a1b2c3") and causes
@@ -307,7 +321,7 @@ func getActiveTmuxSessions() []string {
 	if sock := tmux.GetDefaultSocket(); sock != "" {
 		args = append(args, "-L", sock)
 	}
-	args = append(args, "list-sessions", "-F", "#{session_name}:#{session_id}")
+	args = append(args, "list-panes", "-a", "-F", "#{pane_id}:#{session_id}:#{session_name}")
 	cmd := execCommand("tmux", args...)
 	output, err := cmd.Output()
 	if err != nil {
@@ -316,22 +330,16 @@ func getActiveTmuxSessions() []string {
 
 	var sessions []string
 	for _, line := range splitLines(string(output)) {
-		if line == "" {
+		// Parse "%pane:$session:name"
+		pane := splitOnColon(line)
+		if len(pane) != 2 {
 			continue
 		}
-		// Parse "name:$id" format
-		parts := splitOnColon(line)
-		if len(parts) >= 1 {
-			sessions = append(sessions, parts[0]) // session name
+		sess := splitOnColon(pane[1])
+		if len(sess) != 2 {
+			continue
 		}
-		if len(parts) >= 2 {
-			id := parts[1]
-			sessions = append(sessions, id) // $N format
-			// Also add %N format (old tmux style) for compatibility
-			if len(id) > 0 && id[0] == '$' {
-				sessions = append(sessions, "%"+id[1:])
-			}
-		}
+		sessions = append(sessions, pane[0], sess[0], sess[1])
 	}
 	return sessions
 }
@@ -410,7 +418,7 @@ func DetectCollisions(root string, activeSessions []string) []string {
 	}
 
 	for workerDir, info := range locks {
-		if info.IsStale() {
+		if info.IsStaleIn(activeSet) {
 			collisions = append(collisions,
 				fmt.Sprintf("stale lock in %s (dead PID %d, session: %s)",
 					workerDir, info.PID, info.SessionID))
