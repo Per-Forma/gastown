@@ -700,3 +700,83 @@ func TestPrintCollisionReport_FixHintOnlyForStaleLocks(t *testing.T) {
 		})
 	}
 }
+
+func TestRunAgentsFix_ListsOrphanedLocks(t *testing.T) {
+	setupCmdTestRegistry(t)
+	townRoot := t.TempDir()
+	workerDir := filepath.Join(townRoot, "gastown", "polecats", "nosuchagent", "gastown")
+	for _, dir := range []string{filepath.Join(townRoot, "mayor"), workerDir} {
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(townRoot, "mayor", "town.json"), []byte("{}"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	// The lock holds this test's live PID, and no tmux session gt-nosuchagent exists.
+	if err := lock.New(workerDir).Acquire("%999999"); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(townRoot)
+
+	var fixErr error
+	output := captureStdout(t, func() { fixErr = runAgentsFix(agentsFixCmd, nil) })
+	if fixErr != nil {
+		t.Fatalf("runAgentsFix() error = %v", fixErr)
+	}
+
+	for _, want := range []string{
+		"1 collision(s) require manual intervention",
+		fmt.Sprintf("Lock exists (PID %d) but no tmux session 'gt-nosuchagent'", os.Getpid()),
+		filepath.Join("gastown", "polecats", "nosuchagent", "gastown"),
+	} {
+		if !strings.Contains(output, want) {
+			t.Errorf("output does not contain %q; output:\n%s", want, output)
+		}
+	}
+}
+
+func TestPrintManualCollisions(t *testing.T) {
+	stale := CollisionIssue{Type: "stale", WorkerDir: "/town/gastown/crew/max", Message: "Stale lock (dead PID 1)"}
+	orphanA := CollisionIssue{Type: "orphaned", WorkerDir: "/town/gastown/polecats/furiosa", Message: "Lock exists (PID 2) but no tmux session 'gt-furiosa'"}
+	orphanB := CollisionIssue{Type: "orphaned", WorkerDir: "/town/myrig/crew/alpha", Message: "Lock exists (PID 3) but no tmux session 'mr-crew-alpha'"}
+
+	tests := []struct {
+		name   string
+		report *CollisionReport
+		want   []CollisionIssue // issues that must be listed; empty means no output at all
+	}{
+		{"healthy", &CollisionReport{}, nil},
+		{"stale only", &CollisionReport{StaleLocks: 1, Issues: []CollisionIssue{stale}}, nil},
+		{"two orphaned", &CollisionReport{Collisions: 2, Issues: []CollisionIssue{orphanA, orphanB}}, []CollisionIssue{orphanA, orphanB}},
+		{"orphaned and stale", &CollisionReport{Collisions: 1, StaleLocks: 1, Issues: []CollisionIssue{stale, orphanA}}, []CollisionIssue{orphanA}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			printManualCollisions(&buf, tt.report)
+			output := buf.String()
+
+			if len(tt.want) == 0 {
+				if output != "" {
+					t.Errorf("output = %q, want none", output)
+				}
+				return
+			}
+			if got := strings.Count(output, "Dir: "); got != len(tt.want) {
+				t.Errorf("listed %d issues, want %d; output:\n%s", got, len(tt.want), output)
+			}
+			for _, issue := range tt.want {
+				for _, want := range []string{issue.Message, "Dir: " + issue.WorkerDir + "\n"} {
+					if !strings.Contains(output, want) {
+						t.Errorf("output does not contain %q; output:\n%s", want, output)
+					}
+				}
+			}
+			if strings.Contains(output, stale.Message) {
+				t.Errorf("output lists a stale lock; output:\n%s", output)
+			}
+		})
+	}
+}
