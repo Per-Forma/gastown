@@ -572,3 +572,27 @@ func TestPressureThresholds_JSON(t *testing.T) {
 		t.Errorf("JSON max sessions: got %v, want 8", raw.Daemon.PressureMaxSessionsV())
 	}
 }
+
+func TestQuietPatrolSettings(t *testing.T) {
+	t.Parallel()
+
+	for name, d := range map[string]*DaemonThresholds{"nil": nil, "empty": {}, "unreadable times": {
+		QuietGap: "x", QuietTaskLimit: "60", QuietTotalLimit: "x", QuietBreak: "x"}} {
+		if d.QuietWhileCodingV() {
+			t.Errorf("%s: quiet_while_coding must be off by default", name)
+		}
+		got := [4]time.Duration{d.QuietGapD(), d.QuietTaskLimitD(), d.QuietTotalLimitD(), d.QuietBreakD()}
+		if want := [4]time.Duration{10 * time.Minute, time.Hour, 3 * time.Hour, 20 * time.Minute}; got != want {
+			t.Errorf("%s: limits = %v, want %v", name, got, want)
+		}
+	}
+
+	var d DaemonThresholds
+	if err := json.Unmarshal([]byte(`{"quiet_while_coding": true, "quiet_gap": "1m", "quiet_task_limit": "2m", "quiet_total_limit": "3m", "quiet_break": "4m"}`), &d); err != nil {
+		t.Fatal(err)
+	}
+	got := [4]time.Duration{d.QuietGapD(), d.QuietTaskLimitD(), d.QuietTotalLimitD(), d.QuietBreakD()}
+	if want := [4]time.Duration{time.Minute, 2 * time.Minute, 3 * time.Minute, 4 * time.Minute}; !d.QuietWhileCodingV() || got != want {
+		t.Errorf("on = %v, limits = %v, want true and %v", d.QuietWhileCodingV(), got, want)
+	}
+}
