@@ -592,7 +592,7 @@ type CollisionReport struct {
 
 // CollisionIssue describes a single collision or lock issue.
 type CollisionIssue struct {
-	Type      string `json:"type"` // "stale", "collision", "orphaned"
+	Type      string `json:"type"` // "stale" or "orphaned"
 	WorkerDir string `json:"worker_dir"`
 	Message   string `json:"message"`
 	PID       int    `json:"pid,omitempty"`
@@ -670,22 +670,32 @@ func runAgentsFix(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	if report.Collisions > 0 {
-		fmt.Println()
-		fmt.Printf("%s %d collision(s) require manual intervention:\n\n",
-			style.Bold.Render("⚠"), report.Collisions)
+	printManualCollisions(os.Stdout, report)
+	return nil
+}
 
-		for _, issue := range report.Issues {
-			if issue.Type == "collision" {
-				fmt.Printf("  %s %s\n", style.Bold.Render("!"), issue.Message)
-			}
-		}
-
-		fmt.Println()
-		fmt.Printf("To fix, close duplicate sessions or remove lock files manually.\n")
+// printManualCollisions writes the collisions 'gt agents fix' cannot clean, with
+// the worker directory of each. It writes nothing when there are none.
+func printManualCollisions(w io.Writer, report *CollisionReport) {
+	if report.Collisions == 0 {
+		return
 	}
 
-	return nil
+	fmt.Fprintln(w)
+	fmt.Fprintf(w, "%s %d collision(s) require manual intervention:\n\n",
+		style.Bold.Render("⚠"), report.Collisions)
+
+	for _, issue := range report.Issues {
+		// buildCollisionReport counts every issue that is not stale as a collision.
+		if issue.Type == "stale" {
+			continue
+		}
+		fmt.Fprintf(w, "  %s %s\n", style.Bold.Render("!"), issue.Message)
+		fmt.Fprintf(w, "    Dir: %s\n", issue.WorkerDir)
+	}
+
+	fmt.Fprintln(w)
+	fmt.Fprintf(w, "To fix, close duplicate sessions or remove lock files manually.\n")
 }
 
 func buildCollisionReport(townRoot string) (*CollisionReport, error) {
