@@ -53,6 +53,10 @@ const (
 	DefaultBootSpawnCooldown              = 2 * time.Minute
 	DefaultBootIdleSuppression            = 15 * time.Minute
 	DefaultDeaconGracePeriod              = 5 * time.Minute
+	DefaultQuietGap                       = 10 * time.Minute
+	DefaultQuietTaskLimit                 = 60 * time.Minute
+	DefaultQuietTotalLimit                = 3 * time.Hour
+	DefaultQuietBreak                     = 20 * time.Minute
 
 	// Pressure check defaults — fully opt-in. All zero = disabled.
 	// Configure in settings/config.json under operational.daemon to enable.
@@ -439,6 +443,43 @@ func (d *DaemonThresholds) DeaconGracePeriodD() time.Duration {
 		return ParseDurationOrDefault(d.DeaconGracePeriod, DefaultDeaconGracePeriod)
 	}
 	return DefaultDeaconGracePeriod
+}
+
+// QuietWhileCodingV reports whether patrols pause while a planned task is coded.
+func (d *DaemonThresholds) QuietWhileCodingV() bool {
+	return d != nil && d.QuietWhileCoding != nil && *d.QuietWhileCoding
+}
+
+// QuietGapD returns the configured or default time for how long patrols stay paused between coding tasks.
+func (d *DaemonThresholds) QuietGapD() time.Duration {
+	if d != nil {
+		return ParseDurationOrDefault(d.QuietGap, DefaultQuietGap)
+	}
+	return DefaultQuietGap
+}
+
+// QuietTaskLimitD returns the configured or default time for how long one task may be coded before patrols return.
+func (d *DaemonThresholds) QuietTaskLimitD() time.Duration {
+	if d != nil {
+		return ParseDurationOrDefault(d.QuietTaskLimit, DefaultQuietTaskLimit)
+	}
+	return DefaultQuietTaskLimit
+}
+
+// QuietTotalLimitD returns the configured or default time for how long patrols may be paused before a break.
+func (d *DaemonThresholds) QuietTotalLimitD() time.Duration {
+	if d != nil {
+		return ParseDurationOrDefault(d.QuietTotalLimit, DefaultQuietTotalLimit)
+	}
+	return DefaultQuietTotalLimit
+}
+
+// QuietBreakD returns the configured or default time for how long patrols run before the total limit starts again.
+func (d *DaemonThresholds) QuietBreakD() time.Duration {
+	if d != nil {
+		return ParseDurationOrDefault(d.QuietBreak, DefaultQuietBreak)
+	}
+	return DefaultQuietBreak
 }
 
 // PressureCPUThresholdV returns the configured or default CPU pressure threshold (load per core).

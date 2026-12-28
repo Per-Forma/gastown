@@ -394,6 +394,22 @@ type DaemonThresholds struct {
 	// DeaconGracePeriod is time to wait after starting Deacon before checking heartbeat (default "5m").
 	DeaconGracePeriod string `json:"deacon_grace_period,omitempty"`
 
+	// QuietWhileCoding stops the Witness and Deacon and starts no new dogs while
+	// a planned task is being coded (default false). Read on every heartbeat.
+	QuietWhileCoding *bool `json:"quiet_while_coding,omitempty"`
+
+	// QuietGap is how long patrols stay paused between coding tasks (default "10m").
+	QuietGap string `json:"quiet_gap,omitempty"`
+
+	// QuietTaskLimit is how long one task may be coded before patrols return (default "60m").
+	QuietTaskLimit string `json:"quiet_task_limit,omitempty"`
+
+	// QuietTotalLimit is how long patrols may be paused before they get a break (default "3h").
+	QuietTotalLimit string `json:"quiet_total_limit,omitempty"`
+
+	// QuietBreak is how long patrols run before quiet_total_limit starts again (default "20m").
+	QuietBreak string `json:"quiet_break,omitempty"`
+
 	// PressureCPUThreshold is the per-core load average above which new
 	// non-infrastructure spawns are deferred. Disabled by default (0).
 	// Recommended starting value: 3.0 (only trips under severe load).
