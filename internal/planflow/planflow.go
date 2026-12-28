@@ -64,6 +64,8 @@ type Task struct {
 	Head       string   `json:"head,omitempty"`
 	ReviewBead string   `json:"review_bead,omitempty"`
 	Feedback   string   `json:"feedback,omitempty"`
+	// CodingSince is when the current coding attempt was first launched.
+	CodingSince time.Time `json:"coding_since,omitzero"`
 }
 
 // Plan is one request moving through the workflow. ID is the source bead.
@@ -521,6 +523,10 @@ func (l *Ledger) MarkDispatched(a Action) error {
 		p.Status = PlanPlanning
 	case "task":
 		t.Status = TaskCoding
+		// Relaunching a worker that vanished does not restart the clock.
+		if t.Dispatches == 1 || t.CodingSince.IsZero() {
+			t.CodingSince = p.UpdatedAt
+		}
 	case "review":
 		t.Status = TaskReviewing
 	}

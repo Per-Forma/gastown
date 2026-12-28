@@ -323,3 +323,53 @@ func TestRestartKeepsHostedAgent(t *testing.T) {
 		t.Fatalf("stale agent %q would run coding work on Claude", got)
 	}
 }
+
+func TestCodingSince(t *testing.T) {
+	p := &Plan{ID: "gt-a", Status: PlanApproved, Tasks: []Task{{Key: "T1", Bead: "gt-1", Status: TaskPending}}}
+	l := &Ledger{Plans: map[string]*Plan{"gt-a": p}}
+	task := &p.Tasks[0]
+	launch := func() {
+		t.Helper()
+		if err := l.MarkDispatched(Action{Stage: "task", Plan: "gt-a", Task: "T1"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	launch()
+	if task.CodingSince.IsZero() {
+		t.Fatal("first launch did not record a start time")
+	}
+
+	first := time.Now().Add(-30 * time.Minute)
+	task.CodingSince = first
+	l.Requeue(func(string) bool { return true })
+	launch()
+	if !task.CodingSince.Equal(first) {
+		t.Errorf("relaunch of a vanished worker moved the start to %s", task.CodingSince)
+	}
+
+	if err := task.Coded("abc"); err != nil {
+		t.Fatal(err)
+	}
+	p.Reject(task, "bad")
+	launch()
+	if task.CodingSince.Equal(first) {
+		t.Error("a new attempt after a rejection kept the old start time")
+	}
+
+	// A task launched by an older gt has no start time.
+	task.CodingSince = time.Time{}
+	l.Requeue(func(string) bool { return true })
+	launch()
+	if task.CodingSince.IsZero() {
+		t.Error("relaunch did not fill in a missing start time")
+	}
+
+	data, err := json.Marshal([]Task{{Key: "T1"}, *task})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Count(string(data), `"coding_since"`); got != 1 {
+		t.Errorf("coding_since appears %d times, want only on the launched task: %s", got, data)
+	}
+}
